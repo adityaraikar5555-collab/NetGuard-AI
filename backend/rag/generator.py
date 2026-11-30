@@ -257,11 +257,11 @@ def _call_gemini(prompt: str, cfg, timeout: float = 15.0) -> Optional[str]:
     primary_model = getattr(
         cfg,
         "GEMINI_MODEL",
-        "gemini-3.6-flash",
+        "gemini-flash-lite-latest",
     )
 
     models_to_try = [primary_model]
-    for alt in ("gemini-3.6-flash", "gemini-flash-latest"):
+    for alt in ("gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-flash-latest", "gemini-3.6-flash"):
         if alt not in models_to_try:
             models_to_try.append(alt)
 
@@ -301,10 +301,9 @@ def _call_gemini(prompt: str, cfg, timeout: float = 15.0) -> Optional[str]:
                         return
                     print(f"[GEMINI] No complete (finishReason==STOP) text from model={model}")
                 elif response.status_code in (429, 503):
-                    # Provider overloaded or rate-limited. Fast-fail to fallback provider
-                    # so the response time stays snappy and does not block the user.
-                    print(f"[GEMINI 429/503] model={model} status={response.status_code}. Fast-failing to fallback provider.")
-                    break
+                    # Provider overloaded or rate-limited. Try next candidate model.
+                    print(f"[GEMINI 429/503] model={model} status={response.status_code}. Trying next model candidate...")
+                    continue
                 else:
                     print(f"[GEMINI WARNING] model={model} returned status={response.status_code}")
             except requests.exceptions.Timeout:
@@ -625,11 +624,19 @@ def call_llm(
     # ========================================================
 
     if provider == "gemini":
-        if not getattr(cfg, "GEMINI_API_KEY", ""):
-            print("[LLM ERROR] LLM_PROVIDER=gemini but GEMINI_API_KEY is missing.")
-            return None
+        if getattr(cfg, "GEMINI_API_KEY", ""):
+            ans = _call_gemini(prompt, cfg, timeout=getattr(cfg, "LLM_TIMEOUT", 15))
+            if ans:
+                return ans
+            print("[LLM FAILOVER] Gemini returned None. Attempting Groq fallback...")
 
-        return _call_gemini(prompt, cfg, timeout=getattr(cfg, "LLM_TIMEOUT", 3))
+        if getattr(cfg, "GROQ_API_KEY", ""):
+            ans = _call_groq(prompt, cfg)
+            if ans:
+                return ans
+
+        print("[LLM ERROR] All Gemini/Groq providers failed.")
+        return None
 
     # ========================================================
     # EXPLICIT OPENAI
@@ -654,30 +661,38 @@ def call_llm(
     # ========================================================
 
     if provider == "groq":
-        if not getattr(cfg, "GROQ_API_KEY", ""):
-            print("[LLM ERROR] LLM_PROVIDER=groq but GROQ_API_KEY is missing.")
-            return None
+        if getattr(cfg, "GROQ_API_KEY", ""):
+            ans = _call_groq(prompt, cfg)
+            if ans:
+                return ans
+            print("[LLM FAILOVER] Groq returned None (expired key or rate-limited). Attempting Gemini fallback...")
 
-        return _call_groq(prompt, cfg)
+        if getattr(cfg, "GEMINI_API_KEY", ""):
+            ans = _call_gemini(prompt, cfg, timeout=getattr(cfg, "LLM_TIMEOUT", 15))
+            if ans:
+                return ans
+
+        print("[LLM ERROR] All Groq/Gemini providers failed.")
+        return None
 
     # ========================================================
     # AUTO MODE
     # ========================================================
 
     if provider == "auto":
-        # 1. Gemini
-        if getattr(cfg, "GEMINI_API_KEY", ""):
-            answer = _call_gemini(prompt, cfg, timeout=getattr(cfg, "LLM_TIMEOUT", 3))
-            if answer:
-                return answer
-            print("[LLM AUTO] Gemini failed. Trying Groq.")
-
-        # 2. Groq
+        # 1. Groq
         if getattr(cfg, "GROQ_API_KEY", ""):
             answer = _call_groq(prompt, cfg)
             if answer:
                 return answer
-            print("[LLM AUTO] Groq failed. Trying OpenAI.")
+            print("[LLM AUTO] Groq failed. Trying Gemini.")
+
+        # 2. Gemini
+        if getattr(cfg, "GEMINI_API_KEY", ""):
+            answer = _call_gemini(prompt, cfg, timeout=getattr(cfg, "LLM_TIMEOUT", 15))
+            if answer:
+                return answer
+            print("[LLM AUTO] Gemini failed. Trying OpenAI.")
 
         # 3. OpenAI
         if getattr(cfg, "OPENAI_API_KEY", ""):
