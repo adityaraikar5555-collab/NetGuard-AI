@@ -226,7 +226,7 @@ def build_feature_manual_pdf(filename: str):
         [Paragraph("<b>Production Deployment:</b>", body_style), Paragraph("Hybrid Cloud: AWS EC2 (Backend API &amp; ML Inference) + Render (Streamlit Console) via DuckDNS (https://netguardai.duckdns.org/)", body_style)],
         [Paragraph("<b>System Coverage:</b>", body_style), Paragraph("All 20 Sidebar Navigation Consoles in frontend/dashboard.py", body_style)],
         [Paragraph("<b>Core Capabilities:</b>", body_style), Paragraph("Supervised RF (99.9%), PyTorch Zero-Day Autoencoder, 3D WebGL Threat Map, ReAct SOC Agent", body_style)],
-        [Paragraph("<b>Testing &amp; Verification:</b>", body_style), Paragraph("89 Passing Automated Tests (100% Pass Rate across Unit &amp; Integration Suites)", body_style)],
+        [Paragraph("<b>Testing &amp; Verification:</b>", body_style), Paragraph("96 Passing Automated Tests (100% Pass Rate across Unit, Integration &amp; Active IPS Suites)", body_style)],
         [Paragraph("<b>Author / Engineer:</b>", body_style), Paragraph("Aditya Raikar (Bachelor of Engineering — Computer Science)", body_style)],
         [Paragraph("<b>Document Date:</b>", body_style), Paragraph(datetime.now().strftime("%B %d, %Y"), body_style)],
     ]
@@ -704,11 +704,12 @@ def build_feature_manual_pdf(filename: str):
     story.append(Spacer(1, 10))
 
     story.append(Paragraph(
-        "<b>3 Practical Ways to Demonstrate Active Attack Blocking in the Web App:</b><br/>"
-        "1. <b>In the ⚔️ Red vs Blue War-Room:</b> Launch an attack (e.g. <code>Mirai Botnet SYN Flood</code>). Watch Phase 5 (Active Containment) immediately isolate the attacking IP. Click <b>🛡️ Quarantine Host Now</b> to verify that the host is added to the active Quarantined Hosts Registry.<br/>"
-        "2. <b>In 🚨 Threat Detection:</b> Click any detected Critical threat row to open the Deep-Dive Investigation Dialog. Open the <b>1-Click SOAR Remediation</b> tab to view and copy the native PowerShell and iptables commands.<br/>"
-        "3. <b>In ⚡ Agentic SOC Copilot:</b> Launch an autonomous investigation. Point out Step 4 where the ReAct agent executes the <code>soar_generate_containment</code> tool to formulate the perimeter isolation script.<br/>"
-        "<b>Examiner Defense Point:</b> <i>'Why offer both automated quarantine and 1-click execution?'</i> &rarr; In enterprise Tier-3 SOC operations, automated inline drops are enforced for volumetric floods, while application-layer alerts support 1-click human authorization to prevent attacker IP spoofing from inadvertently isolating legitimate internal servers.",
+        "<b>4 Practical Ways to Demonstrate Active Attack Blocking in the Web App:</b><br/>"
+        "1. <b>Live HTTP 403 Verification Probe (⚔️ Red vs Blue War-Room):</b> Launch an attack or enter an IP manually in the <i>Active IPS Enforcement &amp; Persistent Quarantine Registry</i>. Click <b>🧪 Verify Live Block (HTTP 403 Probe)</b> to prove the FastAPI backend immediately rejects that attacker IP with <code>HTTP 403 Forbidden</code> and increments the <b>Blocked Hits</b> counter.<br/>"
+        "2. <b>Mode Toggle &amp; TTL Quarantine:</b> Switch between <b>App Edge (HTTP 403 + SQLite)</b> and <b>OS Kernel Firewall</b> modes safely with immutable anti-lockout allowlist protection.<br/>"
+        "3. <b>In 🚨 Threat Detection:</b> Click any detected Critical threat row to open the Deep-Dive Investigation Dialog, choose a TTL duration, and click <b>🔒 Block IP via Active IPS</b> inside the SOAR Remediation tab.<br/>"
+        "4. <b>In ⚡ Agentic SOC Copilot:</b> Launch an autonomous investigation and show Step 4 where the ReAct agent executes <code>soar_generate_containment</code>.<br/>"
+        "<b>Examiner Defense Point:</b> <i>'Why combine FastAPI 403 Edge IPS, persistent SQLite, and opt-in OS enforcement?'</i> &rarr; It prevents false-positive self-lockouts (protecting EC2 SSH and localhost) while genuinely enforcing application and kernel perimeter bans with reversible TTL rollback.",
         callout_style
     ))
     story.append(Spacer(1, 10))
@@ -723,7 +724,7 @@ def build_feature_manual_pdf(filename: str):
     story.append(Paragraph(
         "<b>Summary for Project Viva &amp; External Examiners:</b> NetGuard AI represents a complete, production-grade "
         "autonomous cybersecurity operations platform. Each of the 20 sidebar features documented in this manual has been "
-        "rigorously developed, tested with 89 automated unit/integration tests (100% pass rate), and optimized for sub-second "
+        "rigorously developed, tested with 96 automated unit/integration tests (100% pass rate), and optimized for sub-second "
         "performance. By combining Supervised Random Forest (99.9% accuracy on CICIDS-2017 &amp; NSL-KDD), an Unsupervised "
         "PyTorch Zero-Day Autoencoder, an interactive 3D WebGL Geodesic Threat Map, a Red vs Blue Adversarial War-Room, and a "
         "Groq-accelerated ReAct Tier-2 Autonomous SOC Copilot, the platform offers an industry-level cybersecurity solution.",
@@ -733,9 +734,9 @@ def build_feature_manual_pdf(filename: str):
 
     cert_data = [
         [Paragraph("<b>Verification Criterion</b>", table_header_style), Paragraph("Certification Result &amp; Status", table_header_style)],
-        [Paragraph("<b>Automated Test Suite</b>", table_cell_style), Paragraph("89 / 89 tests passing (100% Green across Phase 1 to Phase 5)", table_cell_style)],
+        [Paragraph("<b>Automated Test Suite</b>", table_cell_style), Paragraph("96 / 96 tests passing (100% Green across Phases 1-5 + Multi-Layer Active IPS)", table_cell_style)],
         [Paragraph("<b>Inference Latency</b>", table_cell_style), Paragraph("Sub-5ms per network flow classification", table_cell_style)],
-        [Paragraph("<b>Active Containment (True IPS)</b>", table_cell_style), Paragraph("Multi-platform firewall isolation (Windows NetFirewallRule, Linux iptables, UFW, Suricata drop) + live Quarantined Host Registry", table_cell_style)],
+        [Paragraph("<b>Active Containment (True IPS)</b>", table_cell_style), Paragraph("Persistent SQLite blocklist + FastAPI HTTP 403 Edge Middleware + Pluggable OS Firewall (iptables/PowerShell) + Live Probe", table_cell_style)],
         [Paragraph("<b>Autonomous Copilot Latency</b>", table_cell_style), Paragraph("5 to 7 seconds end-to-end investigation (Groq LLM Acceleration)", table_cell_style)],
         [Paragraph("<b>Zero-Day Detection</b>", table_cell_style), Paragraph("PyTorch + NumPy dual-mode Autoencoder calibrated at &tau; = 0.2618 MSE", table_cell_style)],
         [Paragraph("<b>Forensic Standards</b>", table_cell_style), Paragraph("ISO/IEC 27037 SHA-256 digital fingerprinting &amp; STIX 2.1 JSON compliance", table_cell_style)],

@@ -16,7 +16,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import json
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field
 
 import auth
@@ -47,6 +47,14 @@ except Exception:
         from src.zero_day_engine import zero_day_engine
     except Exception:
         zero_day_engine = None
+
+try:
+    from src.firewall_enforcer import active_ips
+except Exception:
+    try:
+        from firewall_enforcer import active_ips
+    except Exception:
+        active_ips = None
 
 router = APIRouter(tags=["Real-Time Detection & WebSocket Stream"])
 
@@ -118,6 +126,11 @@ async def websocket_live_stream(
     Real-time WebSocket feed emitting live network flow detections and alerts.
     Clients receive sub-second JSON notifications for every evaluated flow.
     """
+    if active_ips is not None and websocket.client and websocket.client.host:
+        if active_ips.is_ip_blocked(str(websocket.client.host)) is not None:
+            active_ips.record_blocked_hit(str(websocket.client.host), path="/ws/live-stream")
+            await websocket.close(code=1008)
+            return
     # Authenticate client if credentials provided
     client_user = "guest_observer"
     if token:
@@ -449,5 +462,173 @@ def fuse_dual_engine(req: ZeroDayFusionRequest):
         "status": "success",
         "verdict": verdict,
     }
+
+
+# ==============================================================================
+# ACTIVE IPS & PERIMETER FIREWALL ENFORCEMENT ENDPOINTS
+# ==============================================================================
+
+class IPSBlockRequest(BaseModel):
+    ip_address: str = Field(..., min_length=3, max_length=64)
+    reason: str = Field(default="Manual SOC Analyst Quarantine")
+    attack_type: str = Field(default="ANOMALY")
+    mitre_id: str = Field(default="T1498")
+    risk_score: int = Field(default=95, ge=0, le=100)
+    ttl_seconds: Optional[int] = Field(default=1800, ge=0, le=31536000)
+    blocked_by: str = Field(default="SOC_ADMIN")
+    force_os: Optional[bool] = Field(default=None)
+
+
+class IPSUnblockRequest(BaseModel):
+    ip_address: str = Field(..., min_length=3, max_length=64)
+    actor: str = Field(default="SOC_ADMIN")
+
+
+class IPSModeRequest(BaseModel):
+    mode: str = Field(..., description="'app_only' or 'os_enforce'")
+    actor: str = Field(default="SOC_ADMIN")
+
+
+class IPSPolicyRequest(BaseModel):
+    auto_block_enabled: Optional[bool] = None
+    auto_block_min_risk: Optional[int] = Field(default=None, ge=50, le=100)
+    auto_block_min_conf: Optional[float] = Field(default=None, ge=0.5, le=1.0)
+    auto_block_ttl_seconds: Optional[int] = Field(default=None, ge=0, le=31536000)
+
+
+class IPSAllowlistRequest(BaseModel):
+    ip_or_cidr: str = Field(..., min_length=3, max_length=64)
+    note: str = Field(default="Trusted Host")
+    actor: str = Field(default="SOC_ADMIN")
+
+
+def _require_ips():
+    if active_ips is None:
+        raise HTTPException(status_code=503, detail="Active IPS Firewall Enforcer unavailable.")
+    return active_ips
+
+
+@router.get("/ips/status")
+def get_ips_status(include_inactive: bool = Query(default=False)):
+    """Returns full Active IPS configuration, blocked hosts, allowlist, and recent audit logs."""
+    ips = _require_ips()
+    return {
+        "status": "success",
+        "ips_status": ips.get_status(),
+        "blocked_ips": ips.list_blocked(include_inactive=include_inactive),
+        "audit_logs": ips.get_audit_logs(limit=40),
+    }
+
+
+@router.post("/ips/block")
+def block_attacker_ip(req: IPSBlockRequest):
+    """Actively blocks an IP across FastAPI Edge + persistent SQLite + optional OS firewall."""
+    ips = _require_ips()
+    try:
+        res = ips.block_ip(
+            ip_address=req.ip_address,
+            reason=req.reason,
+            attack_type=req.attack_type,
+            mitre_id=req.mitre_id,
+            risk_score=req.risk_score,
+            blocked_by=req.blocked_by,
+            ttl_seconds=req.ttl_seconds if req.ttl_seconds and req.ttl_seconds > 0 else None,
+            force_os=req.force_os,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    return {"status": "blocked" if res.get("blocked") else "protected", **res}
+
+
+@router.post("/ips/unblock")
+def unblock_attacker_ip(req: IPSUnblockRequest):
+    """Releases an IP from quarantine and deletes any applied OS firewall rule."""
+    ips = _require_ips()
+    try:
+        res = ips.unblock_ip(ip_address=req.ip_address, actor=req.actor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"status": "success" if res.get("released") else "not_found", **res}
+
+
+@router.post("/ips/mode")
+def set_ips_mode(req: IPSModeRequest):
+    """Switches Active IPS mode between 'app_only' and 'os_enforce'."""
+    ips = _require_ips()
+    try:
+        new_mode = ips.set_mode(req.mode, actor=req.actor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"status": "success", "mode": new_mode, "policy": ips.get_policy_config()}
+
+
+@router.post("/ips/policy")
+def update_ips_policy(req: IPSPolicyRequest):
+    """Updates autonomous Auto-IPS risk/confidence thresholds and default TTL."""
+    ips = _require_ips()
+    policy = ips.set_auto_policy(
+        enabled=req.auto_block_enabled,
+        min_risk=req.auto_block_min_risk,
+        min_conf=req.auto_block_min_conf,
+        ttl_seconds=req.auto_block_ttl_seconds,
+    )
+    return {"status": "success", "policy": policy}
+
+
+@router.get("/ips/allowlist")
+def get_ips_allowlist():
+    ips = _require_ips()
+    return {"status": "success", "allowlist": ips.get_allowlist()}
+
+
+@router.post("/ips/allowlist")
+def add_ips_allowlist(req: IPSAllowlistRequest):
+    ips = _require_ips()
+    try:
+        entry = ips.add_allowlist(req.ip_or_cidr, note=req.note, actor=req.actor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"status": "success", "entry": entry}
+
+
+@router.post("/ips/allowlist/remove")
+def remove_ips_allowlist(req: IPSAllowlistRequest):
+    ips = _require_ips()
+    try:
+        removed = ips.remove_allowlist(req.ip_or_cidr, actor=req.actor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"status": "success" if removed else "not_found", "removed": removed}
+
+
+@router.get("/ips/audit")
+def get_ips_audit(limit: int = Query(default=50, ge=1, le=500)):
+    ips = _require_ips()
+    return {"status": "success", "audit_logs": ips.get_audit_logs(limit=limit)}
+
+
+@router.post("/ips/probe")
+async def probe_ips_middleware(req: IPSUnblockRequest, request: Request):
+    """
+    Runs an internal ASGI HTTP /health request impersonating `req.ip_address`
+    through FastAPI's Active IPS gatekeeper middleware. Useful behind reverse
+    proxies (e.g. Render/Cloudflare) that overwrite X-Forwarded-For.
+    """
+    _require_ips()
+    import httpx
+    transport = httpx.ASGITransport(app=request.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://ips-probe") as client:
+        resp = await client.get("/health", headers={"X-Forwarded-For": req.ip_address})
+    try:
+        body = resp.json()
+    except Exception:
+        body = {"detail": resp.text}
+    return {
+        "status": "success",
+        "probe_status_code": resp.status_code,
+        "probe_body": body,
+    }
+
 
 

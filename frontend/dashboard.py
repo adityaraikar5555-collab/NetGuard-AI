@@ -168,6 +168,14 @@ except Exception:
     except Exception:
         zero_day_engine = None
 
+try:
+    from src.firewall_enforcer import active_ips
+except Exception:
+    try:
+        from firewall_enforcer import active_ips
+    except Exception:
+        active_ips = None
+
 
 # CONFIG & PAGE SETUP
 # ============================================================================
@@ -218,6 +226,103 @@ def get_api_url() -> str:
     if auth_client is not None and hasattr(auth_client, "set_api_base_url"):
         auth_client.set_api_base_url(url)
     return url
+
+
+def _ensure_active_ips():
+    global active_ips
+    if active_ips is None:
+        try:
+            from src.firewall_enforcer import active_ips as _ips
+            active_ips = _ips
+        except Exception:
+            try:
+                from firewall_enforcer import active_ips as _ips
+                active_ips = _ips
+            except Exception:
+                pass
+    return active_ips
+
+
+def _ips_status_snapshot() -> dict:
+    """Fetches Active IPS status and blocked hosts from live FastAPI backend or local engine."""
+    base_url = get_api_url()
+    if api_client is not None and hasattr(api_client, "get_ips_status"):
+        try:
+            return api_client.get_ips_status(base_url=base_url)
+        except Exception:
+            pass
+    ips = _ensure_active_ips()
+    if ips is not None:
+        return {
+            "status": "success",
+            "ips_status": ips.get_status(),
+            "blocked_ips": ips.list_blocked(include_inactive=False),
+            "audit_logs": ips.get_audit_logs(limit=40),
+        }
+    return {"status": "unavailable", "ips_status": {}, "blocked_ips": [], "audit_logs": []}
+
+
+def _ips_block_action(ip_address: str, reason: str, attack_type: str = "ANOMALY", mitre_id: str = "T1498", risk_score: int = 95, ttl_seconds: int = 1800) -> dict:
+    """Executes an Active IPS block on the live backend API and local enforcer."""
+    base_url = get_api_url()
+    res = None
+    if api_client is not None and hasattr(api_client, "ips_block_ip"):
+        try:
+            res = api_client.ips_block_ip(
+                ip_address=ip_address,
+                reason=reason,
+                attack_type=attack_type,
+                mitre_id=mitre_id,
+                risk_score=risk_score,
+                ttl_seconds=ttl_seconds,
+                base_url=base_url,
+            )
+        except Exception:
+            pass
+    ips = _ensure_active_ips()
+    if res is None and ips is not None:
+        res = ips.block_ip(
+            ip_address=ip_address,
+            reason=reason,
+            attack_type=attack_type,
+            mitre_id=mitre_id,
+            risk_score=risk_score,
+            blocked_by="SOC_DASHBOARD",
+            ttl_seconds=ttl_seconds if ttl_seconds and ttl_seconds > 0 else None,
+        )
+    return res or {"blocked": False, "message": "Active IPS unavailable"}
+
+
+def _ips_unblock_action(ip_address: str) -> dict:
+    """Releases an Active IPS block across backend API and local enforcer."""
+    base_url = get_api_url()
+    res = None
+    if api_client is not None and hasattr(api_client, "ips_unblock_ip"):
+        try:
+            res = api_client.ips_unblock_ip(ip_address=ip_address, base_url=base_url)
+        except Exception:
+            pass
+    ips = _ensure_active_ips()
+    if res is None and ips is not None:
+        res = ips.unblock_ip(ip_address=ip_address, actor="SOC_DASHBOARD")
+    elif ips is not None:
+        ips.sync_from_db()
+    return res or {"released": False}
+
+
+def _ips_set_mode_action(mode: str) -> dict:
+    """Switches Active IPS enforcement mode between 'app_only' and 'os_enforce'."""
+    base_url = get_api_url()
+    if api_client is not None and hasattr(api_client, "ips_set_mode"):
+        try:
+            return api_client.ips_set_mode(mode=mode, base_url=base_url)
+        except Exception:
+            pass
+    ips = _ensure_active_ips()
+    if ips is not None:
+        new_mode = ips.set_mode(mode, actor="SOC_DASHBOARD")
+        return {"status": "success", "mode": new_mode}
+    return {"status": "error"}
 
 # ============================================================================
 # UPLOAD SIZE LIMITS
@@ -3567,6 +3672,43 @@ def render_investigation_dialog(row, dataset_name):
         with sub_fw4:
             st.code(f"# Snort Rule:\n{remediation['ids_rules']['snort']}\n\n# Suricata Rule:\n{remediation['ids_rules']['suricata']}", language="bash")
 
+        # 1-Click Active IPS Enforcement inside Threat Investigation Dialog
+        st.markdown("##### 🛡️ Active IPS Perimeter Enforcement")
+        if src_ip and src_ip not in ("N/A", "Unknown"):
+            ips_snap = _ips_status_snapshot()
+            currently_blocked = any(b.get("ip_address") == src_ip for b in ips_snap.get("blocked_ips", []))
+            ttl_choice = st.selectbox(
+                "Quarantine Duration (TTL)",
+                options=[("15 Minutes", 900), ("30 Minutes", 1800), ("1 Hour", 3600), ("Permanent", 0)],
+                format_func=lambda x: x[0],
+                index=1,
+                key=f"dlg_ips_ttl_{src_ip}",
+            )
+            ips_b1, ips_b2 = st.columns(2)
+            with ips_b1:
+                if st.button(f"🔒 Block {src_ip} via Active IPS", key=f"dlg_ips_block_{src_ip}", type="primary", use_container_width=True):
+                    res = _ips_block_action(
+                        ip_address=src_ip,
+                        reason=f"{threat_family} ({sev}) detected on port {dst_port}",
+                        attack_type=str(threat_family),
+                        mitre_id=str(mitre_info.get("technique_id", "T1498")),
+                        risk_score=int(risk_score),
+                        ttl_seconds=ttl_choice[1],
+                    )
+                    if res.get("blocked"):
+                        st.success(f"🛡️ {src_ip} actively BLOCKED ({res.get('os_message', 'Edge HTTP 403 Active')})")
+                    else:
+                        st.warning(res.get("message", f"Could not block {src_ip}"))
+            with ips_b2:
+                if currently_blocked:
+                    if st.button(f"🔓 Unblock {src_ip}", key=f"dlg_ips_unblock_{src_ip}", use_container_width=True):
+                        _ips_unblock_action(src_ip)
+                        st.info(f"Released active block on {src_ip}.")
+                else:
+                    st.caption("Status: Not currently in Active IPS blocklist.")
+        else:
+            st.caption("No source IP attached to this dataset row for Active IPS quarantine.")
+
         # Ticket and STIX export
         ticket_pack = soar_engine.create_incident_ticket(row, mitre_info, remediation) if soar_engine else None
         if ticket_pack:
@@ -4397,11 +4539,22 @@ def render_red_vs_blue_warroom():
             qa_col1, qa_col2 = st.columns(2)
             with qa_col1:
                 if st.button(f"🔒 Enforce Active Quarantine on {atk_ip}", key="warroom_enforce_q_btn", use_container_width=True):
-                    attack_simulator.quarantine_host(atk_ip, reason=rep['attack_profile']['name'], mitre_id=rep['mitre_id'], risk_score=risk)
-                    st.toast(f"✅ Host {atk_ip} quarantined in firewall rules.")
+                    res = _ips_block_action(
+                        ip_address=atk_ip,
+                        reason=rep['attack_profile']['name'],
+                        attack_type=rep.get('attack_type', 'ANOMALY'),
+                        mitre_id=rep['mitre_id'],
+                        risk_score=risk,
+                        ttl_seconds=1800,
+                    )
+                    if res.get("blocked"):
+                        st.toast(f"✅ Host {atk_ip} actively blocked ({res.get('os_message', 'Active IPS')}).")
+                    else:
+                        st.toast(res.get("message", f"Protected host {atk_ip}"))
                     st.rerun()
             with qa_col2:
                 if st.button(f"🔓 Release Host {atk_ip}", key="warroom_release_q_btn", use_container_width=True):
+                    _ips_unblock_action(atk_ip)
                     attack_simulator.unquarantine_host(atk_ip)
                     st.toast(f"Host {atk_ip} released from active quarantine.")
                     st.rerun()
@@ -4444,38 +4597,134 @@ def render_red_vs_blue_warroom():
                     unsafe_allow_html=True,
                 )
 
-    # ---------------- Quarantined Hosts Blacklist Registry ----------------
+    # ---------------- Quarantined Hosts Blacklist Registry & Active IPS Console ----------------
     st.divider()
-    st.subheader("🔒 Active Host Quarantine Registry (Dynamic Perimeter Isolation)")
-    st.caption("Hosts currently blacklisted by automated SOAR defense policies across network ingress points.")
+    st.subheader("🔒 Active IPS Enforcement & Persistent Quarantine Registry")
+    st.caption("Real multi-layer blocking: FastAPI HTTP 403 Edge Gatekeeper + Persistent SQLite Blocklist + Pluggable OS Firewall (`iptables` / Windows Firewall).")
 
-    if not quarantined:
-        st.info("No hosts currently in active quarantine. All external perimeter hosts are in good standing.")
+    ips_snapshot = _ips_status_snapshot()
+    ips_meta = ips_snapshot.get("ips_status") or {}
+    ips_blocked_rows = ips_snapshot.get("blocked_ips") or []
+
+    # Merge any simulator-only rows if backend offline
+    if not ips_blocked_rows and quarantined:
+        ips_blocked_rows = [
+            {
+                "ip_address": q.get("ip"),
+                "created_at": q.get("quarantined_at"),
+                "reason": q.get("reason"),
+                "mitre_id": q.get("mitre_id"),
+                "risk_score": q.get("risk_score", 95),
+                "enforcement_mode": q.get("enforcement_mode", "app_only"),
+                "os_rule_applied": q.get("os_rule_applied", False),
+                "blocked_hits": q.get("blocked_hits", 0),
+                "expires_at": q.get("expires_at"),
+            }
+            for q in quarantined
+        ]
+
+    cfg_c1, cfg_c2, cfg_c3, cfg_c4 = st.columns(4)
+    with cfg_c1:
+        cur_mode = ips_meta.get("mode", "app_only")
+        st.metric("Enforcement Mode", "OS + Edge" if cur_mode == "os_enforce" else "App Edge (403)")
+    with cfg_c2:
+        st.metric("Active Blocked IPs", len(ips_blocked_rows))
+    with cfg_c3:
+        st.metric("Blocked Requests (403)", int(ips_meta.get("total_blocked_requests", 0)))
+    with cfg_c4:
+        os_cap = ips_meta.get("os_capable") or {}
+        st.metric("Host Firewall Engine", os_cap.get("tool", "iptables / PS"))
+
+    # Mode switcher & Manual Block Form
+    ctl_col1, ctl_col2 = st.columns([1, 1.5])
+    with ctl_col1:
+        mode_opt = st.radio(
+            "Select IPS Enforcement Layer",
+            options=["app_only", "os_enforce"],
+            index=0 if ips_meta.get("mode", "app_only") == "app_only" else 1,
+            format_func=lambda m: "🛡️ App Edge (HTTP 403 + SQLite — Safe Default)" if m == "app_only" else "🔥 Full OS Kernel Firewall + App Edge",
+            key="ips_mode_radio",
+        )
+        if st.button("Apply IPS Mode", key="ips_apply_mode_btn", use_container_width=True):
+            _ips_set_mode_action(mode_opt)
+            st.toast(f"Active IPS mode switched to `{mode_opt}`.")
+            st.rerun()
+
+    with ctl_col2:
+        with st.form("manual_ips_block_form", clear_on_submit=True):
+            mb1, mb2, mb3 = st.columns([1.4, 1.4, 1])
+            with mb1:
+                manual_ip = st.text_input("Block Custom IPv4/IPv6", placeholder="e.g. 203.0.113.45")
+            with mb2:
+                manual_reason = st.text_input("Reason", value="Manual Perimeter Block")
+            with mb3:
+                manual_ttl = st.selectbox("TTL", options=[("30m", 1800), ("1h", 3600), ("24h", 86400), ("Perm", 0)], format_func=lambda x: x[0])
+            submit_block = st.form_submit_button("🚫 Block IP Immediately", use_container_width=True)
+            if submit_block and manual_ip:
+                res = _ips_block_action(
+                    ip_address=manual_ip.strip(),
+                    reason=manual_reason.strip() or "Manual Perimeter Block",
+                    attack_type="MANUAL_BAN",
+                    mitre_id="M1037",
+                    risk_score=100,
+                    ttl_seconds=manual_ttl[1],
+                )
+                if res.get("blocked"):
+                    st.success(f"Blocked {res['ip_address']} ({res.get('os_message', '')})")
+                else:
+                    st.error(res.get("message", "Could not block IP"))
+                st.rerun()
+
+    if not ips_blocked_rows:
+        st.info("No hosts currently in active quarantine. Launch an attack campaign or enter an IP above to enforce blocking.")
     else:
         q_rows = []
-        for q in quarantined:
+        for q in ips_blocked_rows:
             q_rows.append({
-                "IP Address": q.get("ip"),
-                "Quarantined At": q.get("quarantined_at"),
-                "Adversary Reason": q.get("reason"),
-                "MITRE Technique": q.get("mitre_id"),
-                "Risk Score": f"{q.get('risk_score', 95)}/100",
-                "Firewall Action": "DROP / BLOCK",
+                "IP Address": q.get("ip_address"),
+                "Mode": q.get("enforcement_mode", "app_only"),
+                "OS Rule": "ACTIVE" if q.get("os_rule_applied") else "STAGED",
+                "Blocked Hits": int(q.get("blocked_hits", 0)),
+                "Reason": q.get("reason"),
+                "MITRE": q.get("mitre_id"),
+                "Risk": f"{q.get('risk_score', 95)}/100",
+                "Expires At": q.get("expires_at") or "Permanent",
             })
         q_df = pd.DataFrame(q_rows)
         st.dataframe(q_df, use_container_width=True, hide_index=True)
 
-        rel_col1, _ = st.columns([1, 2])
+        rel_col1, probe_col2 = st.columns(2)
+        blocked_ip_options = [q.get("ip_address") for q in ips_blocked_rows if q.get("ip_address")]
         with rel_col1:
             rel_target = st.selectbox(
-                "Select Quarantined Host to Release",
-                options=[q.get("ip") for q in quarantined],
+                "Select Quarantined Host",
+                options=blocked_ip_options,
                 key="release_select_host",
             )
-            if st.button("🔓 Lift Quarantine & Remove Firewall Drop Rule", key="release_target_btn", use_container_width=True):
+            if st.button("🔓 Lift Quarantine & Remove Drop Rule", key="release_target_btn", use_container_width=True):
+                _ips_unblock_action(rel_target)
                 attack_simulator.unquarantine_host(rel_target)
                 st.toast(f"✅ Host {rel_target} released from quarantine.")
                 st.rerun()
+        with probe_col2:
+            st.caption("🧪 **Live Verification Probe:** Sends an HTTP request to FastAPI backend as the selected blocked IP to verify real-time `HTTP 403` rejection.")
+            if st.button("🧪 Verify Live Block (HTTP 403 Probe)", key="probe_ips_block_btn", use_container_width=True, type="primary"):
+                if api_client is not None and hasattr(api_client, "ips_probe_blocked_ip"):
+                    try:
+                        active_url = get_api_url()
+                        probe_res = api_client.ips_probe_blocked_ip(rel_target, base_url=active_url)
+                        if probe_res["status_code"] == 403:
+                            via_lbl = "Direct HTTP Edge" if probe_res.get("via") == "direct_http" else "FastAPI ASGI Edge Middleware"
+                            st.error(f"🛡️ VERIFIED BLOCKED ({via_lbl}) — Backend returned HTTP 403 Forbidden: {probe_res['body'].get('detail', '')}")
+                        elif probe_res.get("legacy_backend"):
+                            st.warning(
+                                f"Backend at `{active_url}` returned HTTP 404 on `/ips/probe` — it is still running an older build without Active IPS. "
+                                "Push the latest code to Git and restart your backend (or switch to `http://127.0.0.1:8000` in Settings)."
+                            )
+                        else:
+                            st.warning(f"Backend at `{active_url}` returned HTTP {probe_res['status_code']} (ensure IP `{rel_target}` is actively blocked on that backend instance).")
+                    except Exception as p_err:
+                        st.warning(f"Could not reach FastAPI backend ({p_err})")
 
     # ---------------- Historical Campaign Ledger & After-Action Report (AAR) ----------------
     if history:

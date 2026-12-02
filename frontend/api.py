@@ -132,4 +132,80 @@ def export_forensic_package(incident_data: dict, flows: list = None, investigato
     return response.json()
 
 
+# ==============================================================================
+# ACTIVE IPS & FIREWALL ENFORCEMENT CLIENT HELPERS
+# ==============================================================================
+
+def get_ips_status(base_url: str = None, include_inactive: bool = False):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/ips/status"
+    response = requests.get(url, params={"include_inactive": include_inactive}, timeout=15)
+    response.raise_for_status()
+    return response.json()
+
+
+def ips_block_ip(
+    ip_address: str,
+    reason: str = "Manual SOC Quarantine",
+    attack_type: str = "ANOMALY",
+    mitre_id: str = "T1498",
+    risk_score: int = 95,
+    ttl_seconds: int = 1800,
+    blocked_by: str = "SOC_DASHBOARD",
+    base_url: str = None,
+):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/ips/block"
+    payload = {
+        "ip_address": ip_address,
+        "reason": reason,
+        "attack_type": attack_type,
+        "mitre_id": mitre_id,
+        "risk_score": risk_score,
+        "ttl_seconds": ttl_seconds,
+        "blocked_by": blocked_by,
+    }
+    response = requests.post(url, json=payload, timeout=15)
+    response.raise_for_status()
+    return response.json()
+
+
+def ips_unblock_ip(ip_address: str, actor: str = "SOC_DASHBOARD", base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/ips/unblock"
+    response = requests.post(url, json={"ip_address": ip_address, "actor": actor}, timeout=15)
+    response.raise_for_status()
+    return response.json()
+
+
+def ips_set_mode(mode: str, actor: str = "SOC_DASHBOARD", base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/ips/mode"
+    response = requests.post(url, json={"mode": mode, "actor": actor}, timeout=15)
+    response.raise_for_status()
+    return response.json()
+
+
+def ips_probe_blocked_ip(ip_address: str, base_url: str = None):
+    """Sends an HTTP request to verify real-time HTTP 403 rejection by Active IPS middleware."""
+    root = (base_url or API_BASE_URL).rstrip("/")
+    response = requests.get(f"{root}/health", headers={"X-Forwarded-For": ip_address}, timeout=10)
+    body = response.json() if response.headers.get("content-type", "").startswith("application/json") else {"detail": response.text}
+    if response.status_code == 403:
+        return {"status_code": 403, "body": body, "via": "direct_http"}
+
+    # Behind a cloud reverse proxy that strips/overwrites X-Forwarded-For, or on an un-updated backend:
+    probe_resp = requests.post(f"{root}/ips/probe", json={"ip_address": ip_address, "actor": "PROBE"}, timeout=10)
+    if probe_resp.status_code == 404:
+        return {
+            "status_code": response.status_code,
+            "body": body,
+            "legacy_backend": True,
+        }
+    if probe_resp.status_code == 200:
+        data = probe_resp.json()
+        return {
+            "status_code": int(data.get("probe_status_code", response.status_code)),
+            "body": data.get("probe_body", {}),
+            "via": "asgi_probe",
+        }
+    return {"status_code": response.status_code, "body": body}
+
+
 

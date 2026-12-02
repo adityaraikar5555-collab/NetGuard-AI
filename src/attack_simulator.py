@@ -63,6 +63,14 @@ except Exception:
     except Exception:
         live_monitor = None
 
+try:
+    from src.firewall_enforcer import active_ips
+except Exception:
+    try:
+        from firewall_enforcer import active_ips
+    except Exception:
+        active_ips = None
+
 # Prototype attack vector from CICIDS-2017 benchmark dataset
 _PROTOTYPE_ATTACK_ROW: Optional[Dict[str, Any]] = None
 try:
@@ -762,30 +770,77 @@ class AttackSimulatorEngine:
         reason: str = "Volumetric Anomaly",
         mitre_id: str = "T1498",
         risk_score: int = 95,
+        ttl_seconds: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Registers a host IP in the active quarantine blacklist."""
+        """Registers a host IP in persistent Active IPS quarantine and local registry."""
+        ips_res: Dict[str, Any] = {}
+        if active_ips is not None:
+            try:
+                ips_res = active_ips.block_ip(
+                    ip_address=ip,
+                    reason=reason,
+                    attack_type=mitre_id,
+                    mitre_id=mitre_id,
+                    risk_score=risk_score,
+                    blocked_by="WARROOM_OR_IPS",
+                    ttl_seconds=ttl_seconds,
+                )
+            except Exception as exc:
+                ips_res = {"blocked": False, "error": str(exc)}
+
         entry = {
             "ip": ip,
             "quarantined_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "reason": reason,
             "mitre_id": mitre_id,
             "risk_score": risk_score,
-            "status": "QUARANTINED",
+            "status": "QUARANTINED" if ips_res.get("blocked", True) else "PROTECTED",
+            "enforcement_mode": (ips_res.get("record") or {}).get("enforcement_mode", "app_only"),
+            "os_rule_applied": bool(ips_res.get("os_rule_applied", False)),
+            "blocked_hits": int((ips_res.get("record") or {}).get("blocked_hits", 0)),
         }
         with self._lock:
-            self.quarantined_hosts[ip] = entry
+            if not ips_res.get("protected"):
+                self.quarantined_hosts[ip] = entry
         return entry
 
     def unquarantine_host(self, ip: str) -> bool:
-        """Removes a host IP from the active quarantine blacklist."""
+        """Removes a host IP from both persistent Active IPS quarantine and local registry."""
+        ips_released = False
+        if active_ips is not None:
+            try:
+                res = active_ips.unblock_ip(ip, actor="WARROOM_RELEASE")
+                ips_released = bool(res.get("released", False))
+            except Exception:
+                pass
         with self._lock:
-            if ip in self.quarantined_hosts:
+            local_existed = ip in self.quarantined_hosts
+            if local_existed:
                 del self.quarantined_hosts[ip]
-                return True
-        return False
+        return ips_released or local_existed
 
     def get_quarantined_hosts(self) -> List[Dict[str, Any]]:
-        """Returns all currently isolated hosts."""
+        """Returns all currently isolated hosts, synced from persistent Active IPS storage."""
+        if active_ips is not None:
+            try:
+                rows = active_ips.list_blocked(include_inactive=False)
+                synced: List[Dict[str, Any]] = []
+                for r in rows:
+                    synced.append({
+                        "ip": r.get("ip_address"),
+                        "quarantined_at": r.get("created_at"),
+                        "reason": r.get("reason"),
+                        "mitre_id": r.get("mitre_id"),
+                        "risk_score": r.get("risk_score", 95),
+                        "status": "QUARANTINED",
+                        "enforcement_mode": r.get("enforcement_mode", "app_only"),
+                        "os_rule_applied": bool(r.get("os_rule_applied", 0)),
+                        "blocked_hits": int(r.get("blocked_hits", 0)),
+                        "expires_at": r.get("expires_at"),
+                    })
+                return synced
+            except Exception:
+                pass
         with self._lock:
             return list(self.quarantined_hosts.values())
 

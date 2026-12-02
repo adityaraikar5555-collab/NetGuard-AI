@@ -4,7 +4,7 @@
 > Built for the **Major Project** (Bachelor of Engineering — Computer Science) by **Aditya Raikar**.
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-netguardai.duckdns.org-0284c7?style=for-the-badge&logo=googlechrome&logoColor=white)](https://netguardai.duckdns.org/)
-[![Tests](https://img.shields.io/badge/Tests-89%20Passed-brightgreen?style=for-the-badge&logo=pytest)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-96%20Passed-brightgreen?style=for-the-badge&logo=pytest)](tests/)
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.13-blue?style=for-the-badge&logo=python)](requirements.txt)
 [![PyTorch](https://img.shields.io/badge/PyTorch-Zero--Day%20Autoencoder-EE4C2C?style=for-the-badge&logo=pytorch)](src/zero_day_engine.py)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688?style=for-the-badge&logo=fastapi)](frontend/app.py)
@@ -31,7 +31,7 @@
 15. [API Endpoints Reference](#-api-endpoints-reference)
 16. [Installation & Setup](#-installation--setup)
 17. [Running the Application](#-running-the-application)
-18. [Automated Test Suite (89 Tests)](#-automated-test-suite-89-tests)
+18. [Automated Test Suite (96 Tests)](#-automated-test-suite-96-tests)
 19. [Security, Privacy & Standards Compliance](#-security-privacy--standards-compliance)
 20. [Technologies Used](#-technologies-used)
 21. [Author & Acknowledgments](#-author--acknowledgments)
@@ -95,6 +95,12 @@ New-NetFirewallRule        iptables -I INPUT -j DROP drop tcp any -> any
 RemoteAddress: <IP>        Source: <IP>             Flow: Established
 Action: Block              Priority: Line 1         Active Session Drop
 ```
+
+### Multi-Layer Active IPS Enforcement (`src/firewall_enforcer.py`)
+1. **Persistent Blocklist & Audit Trail (`src/database.py`)**: Stores `blocked_ips`, `ips_allowlist`, and `ips_audit_log` in SQLite WAL mode with TTL auto-expiry (`15m`, `30m`, `1h`, `24h`, or `Permanent`) and blocked-hit telemetry counters.
+2. **FastAPI Edge Gatekeeper (`frontend/app.py`)**: Intercepts incoming HTTP & WebSocket connections before application/ML/LLM handlers execute and returns **`HTTP 403 Forbidden`** in sub-millisecond time.
+3. **Pluggable OS Kernel Firewall (`app_only` vs `os_enforce`)**: Executes parameterized `iptables` drops on AWS EC2 Linux or `New-NetFirewallRule` on Windows (`shell=False` with strict `ipaddress` validation).
+4. **Anti-Lockout Safety Guardrails & Live Probe**: Protects `127.0.0.1/8`, `::1`, EC2 metadata (`169.254.0.0/16`), host interface IPs, and custom allowlists; includes a 1-click **`/ips/probe`** verification test in the War-Room.
 
 ### Generated Multi-Perimeter Containment Commands:
 1. **Windows Defender Firewall (PowerShell)**:
@@ -269,6 +275,7 @@ Network Anamoly Detection/
 │   ├── threat_map_engine.py              # 🌍 3D Geodesic Threat Intelligence Engine
 │   ├── attack_simulator.py               # ⚔️ Red vs Blue Adversarial War-Room Engine
 │   ├── soar_engine.py                    # 🛡️ Multi-platform firewall containment generator
+│   ├── firewall_enforcer.py              # 🔥 Multi-layer Active IPS & OS Firewall Enforcer
 │   ├── live_monitor.py                   # 📡 Scapy packet sniffer & flow assembler
 │   ├── realtime_detector.py              # ⚡ Real-time continuous flow detector
 │   ├── notification_engine.py            # 🔔 Multi-channel webhook & email dispatcher
@@ -294,7 +301,8 @@ Network Anamoly Detection/
 │   ├── zero_day_scaler.pkl               # Robust feature scaler for 78 dimensions
 │   └── zero_day_meta.json                # Calibration metadata & threshold (τ = 0.2618)
 │
-├── tests/                                # Comprehensive Automated Test Suite (89 Tests)
+├── tests/                                # Comprehensive Automated Test Suite (96 Tests)
+│   ├── test_active_ips.py                # 🛡️ Multi-Layer Active IPS & Edge Blocking Tests (7 tests)
 │   ├── test_zero_day_engine.py           # 🧬 PyTorch Autoencoder & Zero-Day Detection Tests (7 tests)
 │   ├── test_attack_simulator.py          # ⚔️ Red vs Blue War-Room Simulation Tests (8 tests)
 │   ├── test_threat_map.py                # 🌍 3D Global Threat Intelligence Tests (13 tests)
@@ -438,6 +446,11 @@ FastAPI Backend: `http://127.0.0.1:8000` · Interactive Docs: `http://127.0.0.1:
 | `POST` | `/detection/zero-day/fuse` | Execute Dual-Engine Fusion (Random Forest + Autoencoder) |
 | `GET` | `/detection/threat-map/state` | Fetch 3D Threat Map nodes and ballistic missile arcs |
 | `POST` | `/detection/threat-map/pulse` | Inject live ballistic cyber missile stream |
+| `GET` | `/ips/status` | Active IPS mode, blocked hosts, allowlist & audit trail |
+| `POST` | `/ips/block` | Actively block attacker IP (`403` edge + persistent DB + OS option) |
+| `POST` | `/ips/unblock` | Release IP quarantine and remove firewall drop rules |
+| `POST` | `/ips/mode` | Switch enforcement mode (`app_only` vs `os_enforce`) |
+| `POST` | `/ips/probe` | Live ASGI edge verification proving `HTTP 403 Forbidden` rejection |
 | `POST` | `/agent/investigate` | ⚡ Autonomous ReAct investigation on threat alert |
 | `POST` | `/agent/hunt` | 🎯 Autonomous threat hunting & PSI concept drift |
 | `POST` | `/agent/swarm` | 🐝 Hierarchical Multi-Agent Swarm incident triage |
@@ -504,23 +517,24 @@ Access the web interface at `http://localhost:8501` or your public deployment at
 
 ---
 
-## 🧪 Automated Test Suite (89 Tests)
+## 🧪 Automated Test Suite (96 Tests)
 
-NetGuard AI includes an extensive **89-test automated test suite** covering all 15 core modules, algorithms, neural architectures, APIs, and cryptographic routines with a **100% pass rate**:
+NetGuard AI includes an extensive **96-test automated test suite** covering all 16 test suites, algorithms, neural architectures, Active IPS enforcement, APIs, and cryptographic routines with a **100% pass rate**:
 
 ```powershell
 pytest -q
 ```
 *Console Output:*
 ```text
-........................................................................ [ 80%]
-.................                                                        [100%]
-89 passed in ~33s
+........................................................................ [ 75%]
+........................                                                 [100%]
+96 passed in ~77s
 ```
 
 ### Test Suite Breakdown:
 | Test Module | Coverage Area | Status |
 |---|---|---|
+| `test_active_ips.py` | Multi-layer Active IPS, `403` edge middleware, allowlist guardrails, TTL expiry, OS enforcer | ✅ 7 Passed |
 | `test_zero_day_engine.py` | PyTorch Autoencoder, NumPy fallback, MSE calibration, Dual-Engine Fusion | ✅ 7 Passed |
 | `test_attack_simulator.py` | Red vs Blue War-Room, 10 attack profiles, Quarantined Host Registry | ✅ 8 Passed |
 | `test_threat_map.py` | 3D Threat Map coordinate calculations, Bezier arcs, missile stream | ✅ 13 Passed |
@@ -558,7 +572,7 @@ pytest -q
 - **Autonomous Agentic AI**: Groq API (`openai/gpt-oss-120b`, `llama-3.3-70b-versatile`), Google Gemini 1.5, OpenAI GPT-4o.
 - **Cryptography**: Bcrypt (12 rounds), PyJWT (HMAC-SHA256), Python `hashlib` (SHA-256 / SHA-512).
 - **Visualization**: Three.js WebGL 3D Canvas, Plotly, HTML5/CSS3 glassmorphism.
-- **Documentation & Testing**: ReportLab 5.x (PDF compilation), Pytest (89 automated tests).
+- **Documentation & Testing**: ReportLab 5.x (PDF compilation), Pytest (96 automated tests).
 
 ---
 

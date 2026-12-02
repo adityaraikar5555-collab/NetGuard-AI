@@ -8,7 +8,7 @@ their own alert records unless specifically granted the 'admin' role.
 """
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -102,6 +102,57 @@ def init_db():
         cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_users_api_key 
             ON users(api_key);
+        """)
+
+        # 3. Active IPS Blocked IPs Table (Persistent Quarantine Registry)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS blocked_ips (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ip_address TEXT UNIQUE NOT NULL,
+                reason TEXT NOT NULL,
+                attack_type TEXT NOT NULL DEFAULT 'ANOMALY',
+                mitre_id TEXT NOT NULL DEFAULT 'T1498',
+                risk_score INTEGER NOT NULL DEFAULT 90,
+                enforcement_mode TEXT NOT NULL DEFAULT 'app_only',
+                os_rule_applied INTEGER NOT NULL DEFAULT 0,
+                os_command TEXT,
+                blocked_by TEXT NOT NULL DEFAULT 'AUTO_IPS',
+                blocked_hits INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                created_at TEXT NOT NULL,
+                expires_at TEXT,
+                released_at TEXT
+            );
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_blocked_ips_status
+            ON blocked_ips(status, ip_address);
+        """)
+
+        # 4. Active IPS Immutable & Custom Allowlist
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS ips_allowlist (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ip_address TEXT UNIQUE NOT NULL,
+                note TEXT,
+                created_at TEXT NOT NULL
+            );
+        """)
+
+        # 5. Active IPS Audit Log
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS ips_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                action TEXT NOT NULL,
+                ip_address TEXT,
+                actor TEXT,
+                details TEXT
+            );
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_ips_audit_time
+            ON ips_audit_log(id DESC);
         """)
 
         # Seed initial default admin and analyst if database is empty
@@ -408,6 +459,224 @@ def get_user_alert_statistics(user_id: int, is_admin_all: bool = False) -> Dict[
             "Low": sev_counts.get("Low", 0),
         },
     }
+
+
+# ==============================================================================
+# ACTIVE IPS PERSISTENCE (BLOCKED IPS, ALLOWLIST, AUDIT LOG)
+# ==============================================================================
+
+def _audit_in_conn(cursor, action: str, ip_address: Optional[str], actor: str, details: str) -> None:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    cursor.execute(
+        "INSERT INTO ips_audit_log (timestamp, action, ip_address, actor, details) VALUES (?, ?, ?, ?, ?)",
+        (now_iso, action, ip_address, actor, details),
+    )
+
+
+def expire_stale_blocks() -> List[str]:
+    """Marks any TTL-expired ACTIVE blocks as EXPIRED and returns newly expired IPs."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    expired_ips: List[str] = []
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT ip_address FROM blocked_ips WHERE status = 'ACTIVE' AND expires_at IS NOT NULL AND expires_at <= ?",
+            (now_iso,),
+        )
+        expired_ips = [r["ip_address"] for r in cursor.fetchall()]
+        if expired_ips:
+            cursor.execute(
+                "UPDATE blocked_ips SET status = 'EXPIRED', released_at = ? WHERE status = 'ACTIVE' AND expires_at IS NOT NULL AND expires_at <= ?",
+                (now_iso, now_iso),
+            )
+            for ip in expired_ips:
+                _audit_in_conn(cursor, "AUTO_EXPIRE", ip, "IPS_TTL_REAPER", "Block TTL expired automatically")
+    return expired_ips
+
+
+def upsert_blocked_ip(
+    ip_address: str,
+    reason: str,
+    attack_type: str = "ANOMALY",
+    mitre_id: str = "T1498",
+    risk_score: int = 90,
+    enforcement_mode: str = "app_only",
+    os_rule_applied: bool = False,
+    os_command: Optional[str] = None,
+    blocked_by: str = "AUTO_IPS",
+    ttl_seconds: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Inserts or reactivates a blocked IP record in persistent SQLite storage."""
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    expires_iso = (
+        (now_dt + timedelta(seconds=int(ttl_seconds))).isoformat()
+        if ttl_seconds and int(ttl_seconds) > 0
+        else None
+    )
+
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, blocked_hits FROM blocked_ips WHERE ip_address = ?", (ip_address,))
+        existing = cursor.fetchone()
+
+        if existing:
+            cursor.execute(
+                """
+                UPDATE blocked_ips
+                SET reason = ?, attack_type = ?, mitre_id = ?, risk_score = ?,
+                    enforcement_mode = ?, os_rule_applied = ?, os_command = ?,
+                    blocked_by = ?, status = 'ACTIVE', created_at = ?,
+                    expires_at = ?, released_at = NULL
+                WHERE ip_address = ?
+                """,
+                (
+                    reason,
+                    attack_type,
+                    mitre_id,
+                    int(risk_score),
+                    enforcement_mode,
+                    1 if os_rule_applied else 0,
+                    os_command,
+                    blocked_by,
+                    now_iso,
+                    expires_iso,
+                    ip_address,
+                ),
+            )
+        else:
+            cursor.execute(
+                """
+                INSERT INTO blocked_ips (
+                    ip_address, reason, attack_type, mitre_id, risk_score,
+                    enforcement_mode, os_rule_applied, os_command, blocked_by,
+                    blocked_hits, status, created_at, expires_at, released_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'ACTIVE', ?, ?, NULL)
+                """,
+                (
+                    ip_address,
+                    reason,
+                    attack_type,
+                    mitre_id,
+                    int(risk_score),
+                    enforcement_mode,
+                    1 if os_rule_applied else 0,
+                    os_command,
+                    blocked_by,
+                    now_iso,
+                    expires_iso,
+                ),
+            )
+
+        _audit_in_conn(
+            cursor,
+            "BLOCK",
+            ip_address,
+            blocked_by,
+            f"mode={enforcement_mode}, os_applied={bool(os_rule_applied)}, risk={risk_score}, ttl={ttl_seconds or 'perm'}, reason={reason}",
+        )
+        cursor.execute("SELECT * FROM blocked_ips WHERE ip_address = ?", (ip_address,))
+        return dict(cursor.fetchone())
+
+
+def release_blocked_ip(ip_address: str, actor: str = "ANALYST") -> Optional[Dict[str, Any]]:
+    """Marks an active blocked IP as RELEASED and logs the rollback."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM blocked_ips WHERE ip_address = ? AND status = 'ACTIVE'", (ip_address,))
+        row = cursor.fetchone()
+        if not row:
+            return None
+        prev = dict(row)
+        cursor.execute(
+            "UPDATE blocked_ips SET status = 'RELEASED', os_rule_applied = 0, released_at = ? WHERE ip_address = ?",
+            (now_iso, ip_address),
+        )
+        _audit_in_conn(cursor, "UNBLOCK", ip_address, actor, "Quarantine lifted and drop rule removed")
+        return prev
+
+
+def get_active_blocked_ips(include_inactive: bool = False) -> List[Dict[str, Any]]:
+    """Returns active blocked IP records after expiring any stale TTL entries."""
+    expire_stale_blocks()
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        if include_inactive:
+            cursor.execute("SELECT * FROM blocked_ips ORDER BY created_at DESC")
+        else:
+            cursor.execute("SELECT * FROM blocked_ips WHERE status = 'ACTIVE' ORDER BY created_at DESC")
+        return [dict(r) for r in cursor.fetchall()]
+
+
+def get_blocked_ip_record(ip_address: str) -> Optional[Dict[str, Any]]:
+    """Fetches a single blocked IP record if it exists."""
+    expire_stale_blocks()
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM blocked_ips WHERE ip_address = ?", (ip_address,))
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+
+def increment_blocked_hit(ip_address: str, path: str = "/") -> None:
+    """Increments the dropped-request counter for an actively blocked IP."""
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE blocked_ips SET blocked_hits = blocked_hits + 1 WHERE ip_address = ? AND status = 'ACTIVE'",
+            (ip_address,),
+        )
+        if cursor.rowcount > 0:
+            _audit_in_conn(cursor, "DENIED_HIT", ip_address, "FASTAPI_IPS_EDGE", f"Blocked request to {path} with HTTP 403")
+
+
+def get_ips_allowlist() -> List[Dict[str, Any]]:
+    """Returns custom persisted allowlisted IPs/CIDRs."""
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM ips_allowlist ORDER BY id ASC")
+        return [dict(r) for r in cursor.fetchall()]
+
+
+def add_ips_allowlist(ip_address: str, note: str = "Trusted host", actor: str = "ADMIN") -> Dict[str, Any]:
+    """Adds an IP or CIDR to the custom allowlist and releases any active block on it."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "INSERT OR REPLACE INTO ips_allowlist (ip_address, note, created_at) VALUES (?, ?, ?)",
+            (ip_address, note, now_iso),
+        )
+        _audit_in_conn(cursor, "ALLOWLIST_ADD", ip_address, actor, note)
+        cursor.execute("SELECT * FROM ips_allowlist WHERE ip_address = ?", (ip_address,))
+        return dict(cursor.fetchone())
+
+
+def remove_ips_allowlist(ip_address: str, actor: str = "ADMIN") -> bool:
+    """Removes a custom IP/CIDR from the allowlist."""
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM ips_allowlist WHERE ip_address = ?", (ip_address,))
+        deleted = cursor.rowcount > 0
+        if deleted:
+            _audit_in_conn(cursor, "ALLOWLIST_REMOVE", ip_address, actor, "Removed from custom allowlist")
+        return deleted
+
+
+def log_ips_audit(action: str, ip_address: Optional[str], actor: str, details: str) -> None:
+    """Writes an entry into the IPS audit log."""
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        _audit_in_conn(cursor, action, ip_address, actor, details)
+
+
+def get_ips_audit_logs(limit: int = 100) -> List[Dict[str, Any]]:
+    """Returns recent IPS audit events in reverse chronological order."""
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM ips_audit_log ORDER BY id DESC LIMIT ?", (int(limit),))
+        return [dict(r) for r in cursor.fetchall()]
 
 
 # Auto-initialize database schema on module load

@@ -2,8 +2,9 @@ from pathlib import Path
 import sys
 from typing import List, Union, Optional, Dict, Any
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Query
+from fastapi import FastAPI, HTTPException, UploadFile, File, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 # ============================================================
@@ -50,6 +51,14 @@ from src.forensic_packager import forensic_packager
 from src.csv_optimizer import csv_optimizer, SmartCSVOptimizer
 import base64
 
+try:
+    from src.firewall_enforcer import active_ips
+except Exception:
+    try:
+        from firewall_enforcer import active_ips
+    except Exception:
+        active_ips = None
+
 
 # ============================================================
 # FASTAPI APPLICATION
@@ -68,6 +77,45 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _extract_client_ip(request: Request) -> str:
+    """Extracts client IP cleanly across direct connections and reverse proxies."""
+    fwd = request.headers.get("x-forwarded-for") or request.headers.get("x-real-ip")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    if request.client and request.client.host:
+        return str(request.client.host).strip()
+    return ""
+
+
+@app.middleware("http")
+async def active_ips_gatekeeper(request: Request, call_next):
+    """
+    Active IPS Edge Enforcement Middleware:
+    Checks caller IP against the persistent blocklist in O(1) time.
+    Actively rejects blocked IPs with HTTP 403 Forbidden before any application
+    or ML/LLM endpoint executes.
+    """
+    if request.method != "OPTIONS" and active_ips is not None:
+        client_ip = _extract_client_ip(request)
+        if client_ip:
+            block_rec = active_ips.is_ip_blocked(client_ip)
+            if block_rec is not None:
+                active_ips.record_blocked_hit(client_ip, path=request.url.path)
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "blocked": True,
+                        "detail": f"Access denied by NetGuard Active IPS: {block_rec.get('reason', 'Host Quarantined')}",
+                        "ip_address": client_ip,
+                        "mitre_id": block_rec.get("mitre_id", "T1498"),
+                        "enforcement_mode": block_rec.get("enforcement_mode", "app_only"),
+                        "expires_at": block_rec.get("expires_at"),
+                    },
+                    headers={"Access-Control-Allow-Origin": "*"},
+                )
+    return await call_next(request)
 
 # Authentication & Multi-Tenant Alerts Router
 try:

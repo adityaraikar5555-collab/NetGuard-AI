@@ -23,6 +23,14 @@ from live_monitor import live_monitor
 from multiclass_engine import multiclass_classifier
 from prediction_engine import NetworkPredictionEngine
 
+try:
+    from src.firewall_enforcer import active_ips
+except Exception:
+    try:
+        from firewall_enforcer import active_ips
+    except Exception:
+        active_ips = None
+
 
 # Mapping attack families to MITRE ATT&CK Matrix techniques
 MITRE_ATTACK_MAPPING = {
@@ -164,6 +172,14 @@ class RealTimeDetector:
             if is_attack:
                 self._total_attacks += 1
             self._history.append(event)
+
+        # Confidence-Gated Active IPS Auto-Block Evaluation
+        if is_attack and active_ips is not None:
+            try:
+                ips_action = active_ips.evaluate_auto_block(event)
+                event["ips_action"] = ips_action
+            except Exception:
+                pass
 
         # Notify WebSockets
         self._broadcast(event)
