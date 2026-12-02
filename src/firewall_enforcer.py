@@ -19,6 +19,7 @@ multi-perimeter Intrusion Prevention System (True IPS):
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import importlib
 import ipaddress
 import os
 import platform
@@ -36,6 +37,29 @@ except Exception:
         from src import database  # type: ignore
     except Exception:
         database = None  # type: ignore
+
+
+def _db():
+    """Returns database module, auto-reloading if Streamlit cached an older version prior to git pull."""
+    global database
+    if database is None:
+        try:
+            import database as _d
+            database = _d
+        except Exception:
+            try:
+                from src import database as _d  # type: ignore
+                database = _d
+            except Exception:
+                return None
+    if database is not None and not hasattr(database, "get_active_blocked_ips"):
+        try:
+            database = importlib.reload(database)
+            if hasattr(database, "init_db"):
+                database.init_db()
+        except Exception:
+            return None
+    return database if (database is not None and hasattr(database, "get_active_blocked_ips")) else None
 
 
 VALID_MODES = ("app_only", "os_enforce")
@@ -121,9 +145,10 @@ class FirewallEnforcer:
             raise ValueError(f"Invalid IPS mode '{mode}'. Choose one of {VALID_MODES}.")
         with self._lock:
             self.mode = normalized
-        if database is not None:
+        db = _db()
+        if db is not None:
             try:
-                database.log_ips_audit("MODE_CHANGE", None, actor, f"Enforcement mode changed to {normalized}")
+                db.log_ips_audit("MODE_CHANGE", None, actor, f"Enforcement mode changed to {normalized}")
             except Exception:
                 pass
         return self.mode
@@ -184,9 +209,10 @@ class FirewallEnforcer:
         """Returns immutable system allowlist and custom persisted allowlist."""
         immutable = [str(net) for net in IMMUTABLE_NETWORKS] + list(self._host_ips) + list(self._env_allowlist)
         custom: List[Dict[str, Any]] = []
-        if database is not None:
+        db = _db()
+        if db is not None:
             try:
-                custom = database.get_ips_allowlist()
+                custom = db.get_ips_allowlist()
             except Exception:
                 custom = []
         return {
@@ -218,9 +244,10 @@ class FirewallEnforcer:
             except Exception:
                 pass
 
-        if database is not None:
+        db = _db()
+        if db is not None:
             try:
-                for row in database.get_ips_allowlist():
+                for row in db.get_ips_allowlist():
                     net = ipaddress.ip_network(row["ip_address"], strict=False)
                     if ip_obj in net:
                         return True, f"Custom allowlist ({row['ip_address']}: {row.get('note', '')})"
@@ -233,9 +260,10 @@ class FirewallEnforcer:
         """Adds an IP/CIDR to allowlist and automatically unblocks matching active blocks."""
         normalized = validate_ip_or_cidr(ip_or_cidr)
         net = ipaddress.ip_network(normalized, strict=False)
+        db = _db()
         entry = (
-            database.add_ips_allowlist(normalized, note=note, actor=actor)
-            if database is not None
+            db.add_ips_allowlist(normalized, note=note, actor=actor)
+            if db is not None
             else {"ip_address": normalized, "note": note}
         )
         # Release any currently blocked IP inside this allowlisted range
@@ -250,8 +278,9 @@ class FirewallEnforcer:
     def remove_allowlist(self, ip_or_cidr: str, actor: str = "ADMIN") -> bool:
         """Removes a custom entry from the persisted allowlist."""
         normalized = validate_ip_or_cidr(ip_or_cidr)
-        if database is not None:
-            return database.remove_ips_allowlist(normalized, actor=actor)
+        db = _db()
+        if db is not None:
+            return db.remove_ips_allowlist(normalized, actor=actor)
         return False
 
     # --------------------------------------------------------------------------
@@ -333,17 +362,18 @@ class FirewallEnforcer:
 
     def sync_from_db(self) -> None:
         """Reloads active blocks from SQLite and cleans up any OS rules for TTL-expired IPs."""
-        if database is None:
+        db = _db()
+        if db is None:
             return
         try:
-            expired_ips = database.expire_stale_blocks()
+            expired_ips = db.expire_stale_blocks()
             for exp_ip in expired_ips:
                 # Best-effort OS firewall cleanup if any expired entry had OS enforcement
                 if self.mode == "os_enforce":
                     cmds = self.build_os_commands(exp_ip)
                     self._run_os_argv(cmds["unblock_argv"])
 
-            rows = database.get_active_blocked_ips(include_inactive=False)
+            rows = db.get_active_blocked_ips(include_inactive=False)
             new_cache: Dict[str, Dict[str, Any]] = {}
             for r in rows:
                 new_cache[r["ip_address"]] = r
@@ -403,9 +433,10 @@ class FirewallEnforcer:
             if norm_ip in self._active_cache:
                 self._active_cache[norm_ip]["blocked_hits"] = int(self._active_cache[norm_ip].get("blocked_hits", 0)) + 1
 
-        if database is not None:
+        db = _db()
+        if db is not None:
             try:
-                database.increment_blocked_hit(norm_ip, path=path)
+                db.increment_blocked_hit(norm_ip, path=path)
             except Exception:
                 pass
 
@@ -450,8 +481,9 @@ class FirewallEnforcer:
 
         eff_mode = "os_enforce" if os_applied else ("os_enforce_fallback" if apply_os else "app_only")
 
-        if database is not None:
-            record = database.upsert_blocked_ip(
+        db = _db()
+        if db is not None:
+            record = db.upsert_blocked_ip(
                 ip_address=norm_ip,
                 reason=reason,
                 attack_type=attack_type,
@@ -497,8 +529,12 @@ class FirewallEnforcer:
         """Unblocks an IP from DB, edge cache, and deletes any OS firewall drop rule."""
         norm_ip = validate_ip_address(ip_address)
         prev = None
-        if database is not None:
-            prev = database.release_blocked_ip(norm_ip, actor=actor)
+        db = _db()
+        if db is not None:
+            try:
+                prev = db.release_blocked_ip(norm_ip, actor=actor)
+            except Exception:
+                prev = None
 
         with self._lock:
             cached = self._active_cache.pop(norm_ip, None)
@@ -562,8 +598,12 @@ class FirewallEnforcer:
     def list_blocked(self, include_inactive: bool = False) -> List[Dict[str, Any]]:
         """Returns persisted blocked IP records."""
         self.sync_from_db()
-        if database is not None:
-            return database.get_active_blocked_ips(include_inactive=include_inactive)
+        db = _db()
+        if db is not None:
+            try:
+                return db.get_active_blocked_ips(include_inactive=include_inactive)
+            except Exception:
+                pass
         with self._lock:
             return list(self._active_cache.values())
 
@@ -581,8 +621,12 @@ class FirewallEnforcer:
         }
 
     def get_audit_logs(self, limit: int = 100) -> List[Dict[str, Any]]:
-        if database is not None:
-            return database.get_ips_audit_logs(limit=limit)
+        db = _db()
+        if db is not None:
+            try:
+                return db.get_ips_audit_logs(limit=limit)
+            except Exception:
+                pass
         return []
 
 

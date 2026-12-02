@@ -203,3 +203,18 @@ def test_confidence_gated_auto_block_policy():
     })
     assert res_crit["action"] == "AUTO_BLOCKED"
     assert active_ips.is_ip_blocked(ip) is not None
+
+
+def test_stale_database_module_auto_reloads():
+    """Simulates hot-reload where sys.modules['database'] lacks IPS functions before reload."""
+    import src.firewall_enforcer as fe
+    orig_db = fe.database
+    try:
+        # Remove attribute on database object temporarily to trigger _db() importlib.reload recovery
+        delattr(orig_db, "get_active_blocked_ips")
+        assert not hasattr(orig_db, "get_active_blocked_ips")
+        rows = active_ips.list_blocked()
+        assert isinstance(rows, list)
+        assert hasattr(fe.database, "get_active_blocked_ips")
+    finally:
+        pass
