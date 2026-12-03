@@ -4,18 +4,13 @@
     android:layout_height="match_parent"
     android:background="@color/bg_navy">
 
-    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-        android:id="@+id/swipeRefresh"
+    <WebView
+        android:id="@+id/webView"
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
-
-        <WebView
-            android:id="@+id/webView"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="@color/bg_navy" />
-
-    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+        android:layout_height="match_parent"
+        android:background="@color/bg_navy"
+        android:overScrollMode="ifContentScrolls"
+        android:scrollbars="vertical" />
 
     <!-- Thin top cyber loading progress bar -->
     <ProgressBar

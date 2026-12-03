@@ -1593,8 +1593,13 @@ st.markdown(
         [data-testid="stColumns"] > div {{ min-width: 0; }}
         .glass-panel {{ padding: 14px 16px; }}
     }}
-    /* Keep tables from causing horizontal overflow */
-    [data-testid="stDataFrame"] {{ overflow-x: auto; }}
+    /* Keep tables from causing horizontal overflow & ensure smooth mobile touch scrolling */
+    [data-testid="stDataFrame"] {{ overflow-x: auto; -webkit-overflow-scrolling: touch; }}
+    [data-testid="stAppViewContainer"], [data-testid="stMain"], section.main, [data-testid="stSidebarContent"] {{
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior-y: auto;
+        scroll-behavior: smooth;
+    }}
     table {{ white-space: normal; }}
     </style>
     """,

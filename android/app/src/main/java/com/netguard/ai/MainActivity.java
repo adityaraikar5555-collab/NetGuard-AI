@@ -42,7 +42,6 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -53,7 +52,6 @@ public class MainActivity extends AppCompatActivity {
     private static final String TARGET_HOST = "netguardai.duckdns.org";
 
     private WebView webView;
-    private SwipeRefreshLayout swipeRefresh;
     private ProgressBar topProgressBar;
     private LinearLayout splashOverlay;
     private LinearLayout offlineOverlay;
@@ -72,7 +70,6 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         webView = findViewById(R.id.webView);
-        swipeRefresh = findViewById(R.id.swipeRefresh);
         topProgressBar = findViewById(R.id.topProgressBar);
         splashOverlay = findViewById(R.id.splashOverlay);
         offlineOverlay = findViewById(R.id.offlineOverlay);
@@ -105,7 +102,6 @@ public class MainActivity extends AppCompatActivity {
         );
 
         configureWebView();
-        configureSwipeRefresh();
         configureBackNavigation();
 
         retryButton.setOnClickListener(v -> loadConsoleUrl());
@@ -149,6 +145,10 @@ public class MainActivity extends AppCompatActivity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        webView.setVerticalScrollBarEnabled(true);
+        webView.setHorizontalScrollBarEnabled(false);
+        webView.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+        webView.setNestedScrollingEnabled(true);
 
         // Enable persistent session cookies for multi-tenant authentication
         CookieManager cookieManager = CookieManager.getInstance();
@@ -167,11 +167,20 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                swipeRefresh.setRefreshing(false);
                 topProgressBar.setVisibility(View.GONE);
                 if (!pageHadError) {
                     offlineOverlay.setVisibility(View.GONE);
                 }
+                // Ensure smooth 60fps bi-directional momentum scrolling inside Streamlit containers
+                String scrollFixJs =
+                        "(function(){" +
+                        "if(document.getElementById('ng-mobile-scroll-fix'))return;" +
+                        "var s=document.createElement('style');" +
+                        "s.id='ng-mobile-scroll-fix';" +
+                        "s.textContent='html,body,[data-testid=\"stAppViewContainer\"],[data-testid=\"stMain\"],section.main,[data-testid=\"stSidebarContent\"]{-webkit-overflow-scrolling:touch !important;overscroll-behavior-y:auto !important;touch-action:pan-y pan-x !important;}';" +
+                        "document.head.appendChild(s);" +
+                        "})();";
+                view.evaluateJavascript(scrollFixJs, null);
                 dismissSplash();
                 CookieManager.getInstance().flush();
             }
@@ -196,7 +205,6 @@ public class MainActivity extends AppCompatActivity {
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) {
                     pageHadError = true;
-                    swipeRefresh.setRefreshing(false);
                     topProgressBar.setVisibility(View.GONE);
                     dismissSplash();
                     showOfflineScreen("Server unreachable (" + error.getDescription() + "). Verify EC2/Render status and retry.");
@@ -277,21 +285,6 @@ public class MainActivity extends AppCompatActivity {
                 }
             } catch (Exception e) {
                 Toast.makeText(this, "Download error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-            }
-        });
-    }
-
-    private void configureSwipeRefresh() {
-        swipeRefresh.setColorSchemeResources(R.color.cyber_cyan, R.color.cyber_teal);
-        swipeRefresh.setProgressBackgroundColorSchemeResource(R.color.bg_panel);
-        swipeRefresh.setDistanceToTriggerSync(380);
-        swipeRefresh.setOnChildScrollUpCallback((parent, child) -> webView.getScrollY() > 0);
-        swipeRefresh.setOnRefreshListener(() -> {
-            if (isNetworkAvailable()) {
-                webView.reload();
-            } else {
-                swipeRefresh.setRefreshing(false);
-                showOfflineScreen("No internet connection.");
             }
         });
     }
