@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NetGuard AI</string>
+    <string name="console_url">https://netguardai.duckdns.org/</string>
+    <string name="splash_subtitle">Autonomous NIPS &amp; AI SOC Console</string>
+    <string name="offline_title">Connection Interrupted</string>
+    <string name="offline_message">Unable to reach NetGuard AI Cloud SOC. Check your mobile data or Wi-Fi connection and try again.</string>
+    <string name="retry_button">Reconnect Console</string>
+</resources>

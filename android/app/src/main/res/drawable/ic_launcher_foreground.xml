@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer cyber shield -->
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M54,22 L78,31 L78,52 C78,68 67.5,81.5 54,86 C40.5,81.5 30,68 30,52 L30,31 Z" />
+    <!-- Inner dark shield core -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M54,28 L72,35 L72,52 C72,64.5 64,75 54,79 C44,75 36,64.5 36,52 L36,35 Z" />
+    <!-- Neural network checkmark / pulse node -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M54,37 L63,41 L63,52 C63,59.5 59,66 54,69 C49,66 45,59.5 45,52 L45,41 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M51.5,57.5 L47,53 L49,51 L51.5,53.5 L59,46 L61,48 Z" />
+</vector>

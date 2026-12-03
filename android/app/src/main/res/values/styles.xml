@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NetGuardAI" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/cyber_blue</item>
+        <item name="colorPrimaryDark">@color/bg_navy</item>
+        <item name="colorAccent">@color/cyber_cyan</item>
+        <item name="android:windowBackground">@color/bg_navy</item>
+        <item name="android:statusBarColor">@color/bg_navy</item>
+        <item name="android:navigationBarColor">@color/bg_navy</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

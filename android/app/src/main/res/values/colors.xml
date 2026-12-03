@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_navy">#0F172A</color>
+    <color name="bg_panel">#1E293B</color>
+    <color name="cyber_cyan">#38BDF8</color>
+    <color name="cyber_blue">#0284C7</color>
+    <color name="cyber_teal">#10B981</color>
+    <color name="text_primary">#F8FAFC</color>
+    <color name="text_muted">#94A3B8</color>
+</resources>

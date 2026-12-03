@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.netguard.ai'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.netguard.ai"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "2.5.0"
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("NETGUARD_KEYSTORE_PATH")
+            if (ksPath != null && !ksPath.isEmpty() && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword System.getenv("NETGUARD_KEYSTORE_PASS") ?: "netguard2026"
+                keyAlias System.getenv("NETGUARD_KEY_ALIAS") ?: "netguard"
+                keyPassword System.getenv("NETGUARD_KEY_PASS") ?: "netguard2026"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            } else {
+                signingConfig signingConfigs.debug
+            }
+        }
+        debug {
+            applicationIdSuffix ".debug"
+            debuggable true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.activity:activity:1.9.1'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+    implementation 'androidx.webkit:webkit:1.11.0'
+}
