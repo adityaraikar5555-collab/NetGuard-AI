@@ -28,6 +28,12 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Accept Android SDK Licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
       - name: Generate Release Signing Keystore
         run: |
           keytool -genkeypair -v \
