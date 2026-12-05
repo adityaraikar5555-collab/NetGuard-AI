@@ -67,15 +67,17 @@ class NotificationEngine:
     # SLIDING-WINDOW DEDUPLICATION & SUPPRESSION
     # --------------------------------------------------------------------------
 
-    def compute_alert_key(self, alert_payload: Dict[str, Any]) -> str:
+    def compute_alert_key(self, alert_payload: Dict[str, Any], user_id: int = 1) -> str:
         """
-        Derives a canonical deduplication key from (source_ip, attack_family, destination_port).
+        Derives a canonical deduplication key from (user_id, source_ip, attack_family, destination_port).
+        Including user_id means two different analysts seeing the same attack each get
+        their own independent notification — one user's suppression window never silences another.
         """
         src = str(alert_payload.get("source_ip") or alert_payload.get("src_ip") or "unknown").strip().lower()
         family = str(alert_payload.get("attack_family") or alert_payload.get("attack_type") or "threat").strip().upper()
         dst_port = str(alert_payload.get("destination_port") or alert_payload.get("dst_port") or "0").strip()
 
-        raw_key = f"{src}|{family}|{dst_port}"
+        raw_key = f"{user_id}|{src}|{family}|{dst_port}"
         return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:16]
 
     def process_incoming_alert(
@@ -92,7 +94,7 @@ class NotificationEngine:
         dispatches unique events, and persists to user alert history.
         """
         now = time.time()
-        key = self.compute_alert_key(alert_payload)
+        key = self.compute_alert_key(alert_payload, user_id=user_id)
 
         with self._lock:
             self._total_received += 1

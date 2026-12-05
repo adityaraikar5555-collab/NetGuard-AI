@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from live_monitor import live_monitor
+from realtime_detector import realtime_detector
 from backend.auth_routes import get_current_user
 
 router = APIRouter(prefix="/monitor", tags=["Live Network Monitoring"])
@@ -103,6 +104,21 @@ def stop_live_capture(user: Dict[str, Any] = Depends(get_current_user)):
     return {"success": True, "result": res}
 
 
+@router.post("/reset-session")
+def reset_live_session(user: Dict[str, Any] = Depends(get_current_user)):
+    """
+    Full per-user live session reset: stops any running capture and clears all
+    packet counters, reconstructed flow buffers, and detection events left by a
+    previous analyst so the Live Traffic page starts clean after every login.
+    """
+    res = realtime_detector.reset_session()
+    return {
+        "success": True,
+        "reset_by": user.get("username", "analyst"),
+        "result": res,
+    }
+
+
 @router.get("/status")
 def get_monitoring_status(user: Dict[str, Any] = Depends(get_current_user)):
     """
@@ -117,9 +133,15 @@ def get_recent_reconstructed_flows(
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     """
-    Retrieves recently reconstructed network flows with all 78 CICIDS statistical features.
+    Retrieves recently reconstructed network flows with all 78 CICIDS statistical features,
+    scoped to the requesting user. Admins see all flows.
     """
-    df = live_monitor.get_recent_flows_df(limit=limit)
+    is_admin = user.get("role") == "admin"
+    df = live_monitor.get_recent_flows_df(
+        limit=limit,
+        user_id=user.get("id"),
+        admin_all=is_admin,
+    )
     records = df.to_dict(orient="records") if not df.empty else []
     return {
         "status": "success",

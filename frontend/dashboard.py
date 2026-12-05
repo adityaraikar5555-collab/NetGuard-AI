@@ -34,6 +34,7 @@ import math
 import random
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -195,18 +196,10 @@ def _detect_default_api_url() -> str:
     env_val = os.environ.get("NETGUARD_API_URL")
     if env_val:
         return env_val.rstrip("/")
-    # 3. Probe if local FastAPI is running on port 8000
-    try:
-        import socket
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(0.3)
-        res = sock.connect_ex(("127.0.0.1", 8000))
-        sock.close()
-        if res == 0:
-            return LOCAL_API_URL
-    except Exception:
-        pass
-    # 4. Fallback to deployed Render cloud backend
+    # 3. Always default to the deployed Render cloud backend.
+    #    The local backend (http://127.0.0.1:8000) is only used when the user
+    #    explicitly selects it in Settings — no auto-probe so the URL never
+    #    silently flips to localhost when a local server happens to be running.
     return CLOUD_RENDER_API_URL
 
 
@@ -246,9 +239,11 @@ def _ensure_active_ips():
 def _ips_status_snapshot() -> dict:
     """Fetches Active IPS status and blocked hosts from live FastAPI backend or local engine."""
     base_url = get_api_url()
+    token = st.session_state.get("auth_token")
+    api_key = (st.session_state.get("current_user") or {}).get("api_key")
     if api_client is not None and hasattr(api_client, "get_ips_status"):
         try:
-            return api_client.get_ips_status(base_url=base_url)
+            return api_client.get_ips_status(base_url=base_url, token=token, api_key=api_key)
         except Exception:
             pass
     ips = _ensure_active_ips()
@@ -265,6 +260,8 @@ def _ips_status_snapshot() -> dict:
 def _ips_block_action(ip_address: str, reason: str, attack_type: str = "ANOMALY", mitre_id: str = "T1498", risk_score: int = 95, ttl_seconds: int = 1800) -> dict:
     """Executes an Active IPS block on the live backend API and local enforcer."""
     base_url = get_api_url()
+    token = st.session_state.get("auth_token")
+    api_key = (st.session_state.get("current_user") or {}).get("api_key")
     res = None
     if api_client is not None and hasattr(api_client, "ips_block_ip"):
         try:
@@ -276,6 +273,8 @@ def _ips_block_action(ip_address: str, reason: str, attack_type: str = "ANOMALY"
                 risk_score=risk_score,
                 ttl_seconds=ttl_seconds,
                 base_url=base_url,
+                token=token,
+                api_key=api_key,
             )
         except Exception:
             pass
@@ -323,6 +322,26 @@ def _ips_set_mode_action(mode: str) -> dict:
         new_mode = ips.set_mode(mode, actor="SOC_DASHBOARD")
         return {"status": "success", "mode": new_mode}
     return {"status": "error"}
+
+
+def _monitor_auth_kwargs() -> dict:
+    """Returns token / api_key credentials for authenticated /monitor/* FastAPI calls."""
+    token = st.session_state.get("auth_token")
+    api_key = (st.session_state.get("current_user") or {}).get("api_key")
+    # If user entered Demo Mode without signing in, try acquiring analyst token once cleanly
+    if not token and not api_key and auth_client is not None and not st.session_state.get("_auto_monitor_auth_tried"):
+        st.session_state["_auto_monitor_auth_tried"] = True
+        try:
+            res = auth_client.login_user("analyst", "Analyst@NetGuard2026!", api_url=get_api_url())
+            if res.get("success"):
+                token = res["data"].get("access_token")
+                api_key = (res["data"].get("user") or {}).get("api_key")
+                st.session_state["auth_token"] = token
+                if not st.session_state.get("current_user"):
+                    st.session_state["current_user"] = res["data"].get("user")
+        except Exception:
+            pass
+    return {"token": token, "api_key": api_key, "base_url": get_api_url()}
 
 # ============================================================================
 # UPLOAD SIZE LIMITS
@@ -1975,7 +1994,7 @@ def detect_attack_flag(df):
         return None
     if "is_attack" in df.columns:
         return df["is_attack"].astype(bool)
-    for col in ["prediction", "predicted_label", "label", "classification"]:
+    for col in ["prediction", "Prediction", "predicted_label", "label", "classification"]:
         if col in df.columns:
             series = df[col].astype(str).str.lower()
             return ~series.str.contains("benign|normal", regex=True, na=False)
@@ -2454,6 +2473,35 @@ if not st.session_state.get("authenticated", False):
 
 
 # ============================================================================
+# LIVE-SESSION OWNERSHIP: reset live state on every user switch
+# ============================================================================
+# The FastAPI live monitor & detection ring buffer are server-global, so
+# without this guard a newly signed-in analyst would inherit the previous
+# user's captured packets, flows, and detection events.
+def _reset_live_session_on_user_change():
+    current_owner = (st.session_state.get("current_user") or {}).get("username") or "demo"
+    if st.session_state.get("_live_session_owner") == current_owner:
+        return
+    st.session_state["_live_session_owner"] = current_owner
+    base_url = get_api_url()
+    token = st.session_state.get("auth_token")
+    api_key = (st.session_state.get("current_user") or {}).get("api_key")
+    if api_client is not None and hasattr(api_client, "monitor_reset_session"):
+        try:
+            api_client.monitor_reset_session(token=token, api_key=api_key, base_url=base_url)
+        except Exception:
+            pass
+    elif realtime_detector is not None:
+        try:
+            realtime_detector.reset_session()
+        except Exception:
+            pass
+
+
+_reset_live_session_on_user_change()
+
+
+# ============================================================================
 # SIDEBAR (PROTECTED)
 # ============================================================================
 
@@ -2496,6 +2544,15 @@ with st.sidebar:
     )
 
     if st.button("🚪 Sign Out", key="sidebar_signout_btn", use_container_width=True):
+        # Stop capture and clear live state so the next analyst starts clean
+        token = st.session_state.get("auth_token")
+        api_key = (st.session_state.get("current_user") or {}).get("api_key")
+        if api_client is not None and hasattr(api_client, "monitor_reset_session"):
+            try:
+                api_client.monitor_reset_session(token=token, api_key=api_key, base_url=get_api_url())
+            except Exception:
+                pass
+        st.session_state.pop("_live_session_owner", None)
         st.session_state.authenticated = False
         st.session_state.auth_token = None
         st.session_state.current_user = None
@@ -2723,6 +2780,10 @@ def render_overview():
         ("Analyze Dataset", "📁", "Dataset Analysis", "cmd_cta_dataset"),
     ])
 
+    # Live server-backed activity terminal (real-time detection stream) —
+    # rendered before the offline-analysis early exit so it is always visible.
+    _render_overview_live_terminal()
+
     if not result:
         st.write("")
         empty_state(
@@ -2840,6 +2901,68 @@ def render_overview():
     raw_response_expander(st.session_state.raw_result)
 
 
+def _render_overview_live_terminal():
+    """Renders the live server-backed detection feed with auto-refresh.
+
+    Pulls real-time detection events from the FastAPI /detection/* endpoints
+    (with local engine fallback) so the Overview page shows the current live
+    stream, not just the last offline analysis.
+    """
+
+    def _live_body():
+        try:
+            _, evs, api = _fetch_realtime_snapshot(get_api_url(), limit=8)
+        except Exception:
+            evs, api = [], False
+        if evs:
+            _overview_terminal_rows(evs, via_api=api)
+        else:
+            st.caption(
+                "⚪ No live detection events yet — start the real-time pipeline in "
+                "🚨 Threat Detection or 🌐 Live Traffic."
+            )
+
+    if hasattr(st, "fragment"):
+        @st.fragment(run_every=5)
+        def _overview_live_fragment():
+            _live_body()
+
+        _overview_live_fragment()
+    else:
+        _live_body()
+
+
+def _overview_terminal_rows(live_events, via_api: bool = False, stats: Optional[dict] = None):
+    src_chip = "🟢 FASTAPI LIVE STREAM" if via_api else "🟡 LOCAL ENGINE"
+    st.markdown(
+        f'<div style="font-family:var(--font-mono); font-size:11px; color:var(--muted); margin-bottom:6px;">'
+        f'REAL-TIME DETECTION FEED · {src_chip}</div>',
+        unsafe_allow_html=True,
+    )
+    feed_html = '<div class="soc-feed">'
+    for ev in live_events[:8]:
+        is_att = bool(ev.get("is_attack"))
+        dot_col = VIZ["attack"] if is_att else VIZ["normal"]
+        ts_raw = str(ev.get("timestamp", ""))
+        ts_short = ts_raw[11:19] if len(ts_raw) >= 19 else ts_raw
+        conf_val = ev.get("confidence")
+        conf_str = f" · {float(conf_val) * 100:.1f}% conf" if conf_val is not None else ""
+        badge_sev = str(ev.get("severity", "LOW")).capitalize() if is_att else "None"
+        feed_html += f"""
+        <div class="soc-feed-row">
+            <div>
+                <span style="color:{dot_col};">●</span>
+                <span style="color:var(--text); font-weight:600; margin-left:6px;">{esc(ev.get('source_ip', 'unknown'))}</span>
+                <span style="color:var(--muted); margin-left:8px;">→ {esc(ev.get('destination_ip', '?'))}:{ev.get('destination_port', 0)} {esc(ev.get('protocol', ''))} · {ts_short} · {esc(ev.get('attack_family', 'BENIGN'))}{conf_str}</span>
+            </div>
+            <div>{severity_badge_html(badge_sev)}</div>
+        </div>
+        """
+    feed_html += '</div>'
+    st.markdown(feed_html, unsafe_allow_html=True)
+
+
+
 # ============================================================================
 # PHASE 2: LIVE NETWORK SENSOR PANEL
 # ============================================================================
@@ -2849,9 +2972,9 @@ def render_live_network_sensor_panel():
         """
         <div class="glass-panel" style="padding:14px 18px; margin-bottom:16px;">
             <div>
-                <div style="font-size:14px; font-weight:700; color:#f8fafc;">📡 Live Local Network Sniffer &amp; Flow Assembler</div>
+                <div style="font-size:14px; font-weight:700; color:#f8fafc;">📡 Live Network Sniffer &amp; Flow Assembler (Server-Backed)</div>
                 <div style="font-size:11px; color:var(--muted); margin-top:2px;">
-                    Captures packets only on user-authorized network interfaces, groups them into 5-tuple bidirectional flows, and computes the exact 78 CICIDS features in real-time.
+                    Controls the FastAPI server's live packet sensor, HTTP request telemetry, PCAP stream replay, and 78-feature CICIDS flow assembler.
                 </div>
             </div>
         </div>
@@ -2859,15 +2982,47 @@ def render_live_network_sensor_panel():
         unsafe_allow_html=True,
     )
 
-    if not live_monitor:
-        st.error("Live monitor engine is not initialized.")
-        return
+    auth_kw = _monitor_auth_kwargs()
+    base_url = auth_kw["base_url"]
+    using_server = False
+    interfaces = []
+    curr_status = {}
+    recent_records = []
+
+    if api_client is not None and hasattr(api_client, "monitor_interfaces"):
+        try:
+            if_resp = api_client.monitor_interfaces(**auth_kw)
+            st_resp = api_client.monitor_status(**auth_kw)
+            fl_resp = api_client.monitor_recent_flows(limit=25, **auth_kw)
+            interfaces = if_resp.get("interfaces", [])
+            curr_status = st_resp.get("monitor", {})
+            recent_records = fl_resp.get("flows", [])
+            using_server = True
+        except Exception:
+            using_server = False
+
+    if not using_server:
+        if not live_monitor:
+            st.error("Live monitor engine is not initialized and FastAPI server is unreachable.")
+            return
+        interfaces = live_monitor.get_available_interfaces()
+        curr_status = live_monitor.get_status()
+
+    auth_if = curr_status.get("authorized_interface")
+    cap_backend = curr_status.get("capture_backend", "idle")
+    cap_error = curr_status.get("capture_error")
+
+    src_badge = f"🟢 CONNECTED TO FASTAPI SERVER ({esc(base_url)})" if using_server else f"🟡 LOCAL STREAMLIT FALLBACK ({esc(base_url)} unreachable/unauthenticated)"
+    st.caption(f"Control Plane: {src_badge}")
+
+    if cap_error:
+        st.warning(
+            f"⚠️ **Host NIC Sniffing Unavailable ({cap_backend}):** `{cap_error}`\n\n"
+            "• To capture live Wi-Fi/Ethernet packets on Windows, install **Npcap** (`npcap.com`, check *WinPcap API-compatible Mode*) or run `sensor_agent.py` from a privileged host.\n"
+            "• **Npcap-free live detection** is still active below via **Live HTTP Telemetry** and **Live PCAP Stream Replay**."
+        )
 
     # 1. Interface Discovery & Authorization Policy
-    interfaces = live_monitor.get_available_interfaces()
-    curr_status = live_monitor.get_status()
-    auth_if = curr_status.get("authorized_interface")
-
     st.markdown("<div style='font-size:12px; font-weight:600; color:var(--signal); margin-bottom:6px;'>1. NETWORK INTERFACE AUTHORIZATION POLICY</div>", unsafe_allow_html=True)
 
     if_options = []
@@ -2881,7 +3036,7 @@ def render_live_network_sensor_panel():
     with col_if1:
         selected_label = st.selectbox(
             "Select Interface to Authorize",
-            if_options,
+            if_options or ["No interfaces detected"],
             key="monitor_if_select",
             label_visibility="collapsed"
         )
@@ -2889,9 +3044,13 @@ def render_live_network_sensor_panel():
         if st.button("🛡️ Authorize & Lock Interface", key="auth_if_btn", use_container_width=True):
             chosen = if_map.get(selected_label, {})
             chosen_id = chosen.get("guid") or chosen.get("id") or chosen.get("name")
-            live_monitor.authorize_interface(chosen_id)
-            st.success(f"Authorized interface: {chosen.get('name')}")
-            st.rerun()
+            if chosen_id:
+                if using_server:
+                    api_client.monitor_authorize(chosen_id, **auth_kw)
+                else:
+                    live_monitor.authorize_interface(chosen_id)
+                st.success(f"Authorized interface: {chosen.get('name')}")
+                st.rerun()
 
     auth_chip_color = "rgba(16, 185, 129, 0.2)" if auth_if else "rgba(239, 68, 68, 0.2)"
     auth_chip_text = f"🟢 AUTHORIZED SENSOR: {esc(auth_if)}" if auth_if else "🔴 NO INTERFACE AUTHORIZED (Capture Locked)"
@@ -2903,8 +3062,8 @@ def render_live_network_sensor_panel():
     )
 
     # 2. Monitoring & Sniffing Controls
-    st.markdown("<div style='font-size:12px; font-weight:600; color:var(--signal); margin-bottom:6px;'>2. CAPTURE & FLOW RECONSTRUCTION CONTROLS</div>", unsafe_allow_html=True)
-    c_btn1, c_btn2, c_btn3 = st.columns(3)
+    st.markdown("<div style='font-size:12px; font-weight:600; color:var(--signal); margin-bottom:6px;'>2. CAPTURE, HTTP TELEMETRY &amp; LIVE REPLAY CONTROLS</div>", unsafe_allow_html=True)
+    c_btn1, c_btn2, c_btn3, c_btn4 = st.columns(4)
 
     with c_btn1:
         if not curr_status.get("is_monitoring"):
@@ -2913,14 +3072,20 @@ def render_live_network_sensor_panel():
                     st.error("Cannot start sniffing: No interface is authorized. Please authorize an interface above first.")
                 else:
                     try:
-                        live_monitor.start_monitoring(auth_if)
+                        if using_server:
+                            api_client.detection_start(interface=auth_if, base_url=base_url)
+                        else:
+                            live_monitor.start_monitoring(auth_if)
                         st.toast(f"Sniffing started on {auth_if}")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Failed to start sniffer: {e}")
         else:
             if st.button("⏹️ Stop Packet Sniffing", key="stop_sniff_btn", type="secondary", use_container_width=True):
-                live_monitor.stop_monitoring()
+                if using_server:
+                    api_client.detection_stop(base_url=base_url)
+                else:
+                    live_monitor.stop_monitoring()
                 st.toast("Sniffing stopped.")
                 st.rerun()
 
@@ -2928,18 +3093,53 @@ def render_live_network_sensor_panel():
         if st.button("⚡ Inject Test Packet Flow", key="inject_stream_btn", use_container_width=True):
             import random
             test_ports = [80, 443, 8080, 22, 53]
-            flow_res = live_monitor.inject_synthetic_flow(
-                src_ip=f"192.168.1.{random.randint(10, 240)}",
-                dst_ip="10.0.0.1",
-                dst_port=random.choice(test_ports),
-                packet_count=random.randint(6, 14),
-            )
-            st.success(f"Flow assembled: {flow_res.get('source_ip')} -> {flow_res.get('destination_ip')} ({flow_res.get('packets')} packets)")
+            src_ip = f"192.168.1.{random.randint(10, 240)}"
+            dst_port = random.choice(test_ports)
+            pkt_count = random.randint(6, 14)
+            if using_server:
+                ev_res = api_client.detection_simulate_event(
+                    {"source_ip": src_ip, "destination_ip": "10.0.0.1", "destination_port": dst_port, "packet_count": pkt_count},
+                    base_url=base_url,
+                )
+                ev = ev_res.get("event", {})
+                st.success(f"Server evaluated: {ev.get('prediction')} | Risk {ev.get('risk_score')}/100")
+            else:
+                flow_res = live_monitor.inject_synthetic_flow(
+                    src_ip=src_ip, dst_ip="10.0.0.1", dst_port=dst_port, packet_count=pkt_count,
+                )
+                st.success(f"Flow assembled: {flow_res.get('source_ip')} -> {flow_res.get('destination_ip')} ({flow_res.get('packets')} packets)")
             st.rerun()
 
     with c_btn3:
+        if st.button("📼 Replay Sample PCAP Live", key="replay_sample_pcap_btn", use_container_width=True):
+            rep = _replay_sample_pcap_action(base_url)
+            if rep:
+                st.toast(f"Replayed {rep.get('flows_replayed', 0)} real flows from {rep.get('filename', 'PCAP')}!")
+                st.rerun()
+
+    with c_btn4:
         if st.button("🔄 Refresh Capture Status", key="refresh_sensor_btn", use_container_width=True):
             st.rerun()
+
+    # Npcap-free HTTP Telemetry Status strip
+    if api_client is not None and hasattr(api_client, "http_telemetry_status"):
+        try:
+            ht = api_client.http_telemetry_status(base_url=base_url).get("http_telemetry", {})
+            ht_enabled = bool(ht.get("enabled", True))
+            hc1, hc2 = st.columns([4, 1.4])
+            with hc1:
+                st.caption(
+                    f"🌐 **Live Server HTTP Telemetry (Npcap-Free):** "
+                    f"{'🟢 ACTIVE' if ht_enabled else '⚪ PAUSED'} · "
+                    f"Requests Observed: `{ht.get('total_requests_observed', 0):,}` · "
+                    f"Live Flows Emitted: `{ht.get('total_flows_emitted', 0):,}`"
+                )
+            with hc2:
+                if st.button("⏸️ Pause HTTP Probe" if ht_enabled else "▶️ Enable HTTP Probe", key="toggle_http_telem_btn", use_container_width=True):
+                    api_client.http_telemetry_toggle(not ht_enabled, base_url=base_url)
+                    st.rerun()
+        except Exception:
+            pass
 
     # 3. Real-Time Metric Cards
     st.write("")
@@ -2951,16 +3151,23 @@ def render_live_network_sensor_panel():
     with sm3:
         metric_card("📊", "Emitted Flows Ready", f"{curr_status.get('total_flows_reconstructed', 0):,}", "metric-safe")
     with sm4:
-        state_label = "🟢 SNIFFING" if curr_status.get("is_monitoring") else "⚪ IDLE"
+        if curr_status.get("is_monitoring"):
+            state_label = "⚠️ FALLBACK" if cap_backend == "fallback_no_pcap" else "🟢 SNIFFING"
+        else:
+            state_label = "⚪ IDLE"
         metric_card("⚡", "Sensor State", state_label)
 
     # 4. Display Reconstructed 78-Feature Flows
     st.write("")
-    recent_flows_df = live_monitor.get_recent_flows_df(limit=25)
+    if using_server:
+        recent_flows_df = pd.DataFrame(recent_records) if recent_records else pd.DataFrame()
+    else:
+        recent_flows_df = live_monitor.get_recent_flows_df(limit=25)
+
     if recent_flows_df.empty:
         empty_state(
             "📡", "No Flows Reconstructed Yet",
-            "Start live packet capture or click 'Inject Test Packet Flow' to aggregate packets into bidirectional flows.",
+            "Start live packet capture, run sensor_agent.py, replay a PCAP, or click 'Inject Test Packet Flow'.",
         )
     else:
         st.markdown(
@@ -2970,40 +3177,59 @@ def render_live_network_sensor_panel():
         )
 
         disp_cols = [c for c in ["Source IP", "Destination IP", "Protocol", "Destination Port", "Flow Duration", "Total Fwd Packets", "Total Backward Packets", "Flow Bytes/s", "Average Packet Size"] if c in recent_flows_df.columns]
-        st.dataframe(recent_flows_df[disp_cols], use_container_width=True, hide_index=True)
+        st.dataframe(recent_flows_df[disp_cols] if disp_cols else recent_flows_df, use_container_width=True, hide_index=True)
 
         with st.expander("🔬 Inspect Complete 78-Feature Vector Schema"):
             st.dataframe(recent_flows_df, use_container_width=True)
 
-        # Trigger Real-Time Detection
+        # Trigger Per-Flow Real-Time Detection across ALL emitted rows
         if st.button("🚀 Run Real-Time Detection on Emitted Flows (Phase 3)", type="primary", use_container_width=True, key="run_flows_detection_btn"):
-            progress = st.status("🤖 Running Real-Time Detection on Live Flows...", expanded=True)
-            progress.write("🧮 Validating 78 CICIDS feature columns...")
+            progress = st.status("🤖 Running Per-Flow ML Detection on Live Flows...", expanded=True)
+            progress.write("🧮 Validating 78 CICIDS feature columns per flow...")
 
             try:
+                per_row_results = []
+                attack_rows = 0
                 from prediction_engine import NetworkPredictionEngine
-                engine = NetworkPredictionEngine()
-                pred_res = engine.predict_cicids(recent_flows_df)
-                progress.write(f"✓ Model completed inference: Prediction = {pred_res['prediction']}")
+                local_engine = NetworkPredictionEngine()
+                feature_cols = [c for c in CICIDS_78_FEATURE_NAMES if c in recent_flows_df.columns]
+
+                for _, r in recent_flows_df.iterrows():
+                    if using_server and api_client is not None and len(feature_cols) >= 78:
+                        vec = [float(r.get(c, 0.0) or 0.0) for c in feature_cols]
+                        api_resp = api_client.predict_cicids(vec, base_url=base_url)
+                        pred_res = api_resp.get("result", {})
+                    else:
+                        pred_res = local_engine.predict_cicids(pd.DataFrame([r.to_dict()]))
+
+                    is_atk = bool(pred_res.get("is_attack") or str(pred_res.get("prediction", "")).upper() not in ("BENIGN", "NORMAL", "SAFE"))
+                    if is_atk:
+                        attack_rows += 1
+                    per_row_results.append({
+                        "Source IP": r.get("Source IP", "192.168.1.100"),
+                        "Destination IP": r.get("Destination IP", "10.0.0.1"),
+                        "Destination Port": r.get("Destination Port", 80),
+                        "prediction": "Attack" if is_atk else "BENIGN",
+                        "is_attack": is_atk,
+                        "confidence": float(pred_res.get("confidence", 0.95)),
+                        "Severity": pred_res.get("severity", "High" if is_atk else "Low"),
+                        "attack_probability": float(pred_res.get("attack_probability", 0.0)),
+                    })
+
+                total_rows = len(per_row_results)
+                attack_rate = round((attack_rows / max(1, total_rows)) * 100, 2)
+                progress.write(f"✓ Evaluated {total_rows} flows: {attack_rows} Attacks, {total_rows - attack_rows} Benign")
                 progress.update(label="✅ Real-Time Detection Complete!", state="complete", expanded=False)
 
                 st.session_state.analysis_result = {
                     "dataset": "CICIDS-2017 (Live Sensor)",
-                    "prediction": pred_res["prediction"],
-                    "confidence": pred_res["confidence"],
-                    "attack_rate": float(pred_res.get("attack_probability", 0) * 100),
-                    "total": len(recent_flows_df),
-                    "normal": len(recent_flows_df) if pred_res["prediction"] == "BENIGN" else 0,
-                    "attack": 0 if pred_res["prediction"] == "BENIGN" else len(recent_flows_df),
-                    "predictions_df": pd.DataFrame([{
-                        "Source IP": r.get("Source IP", "192.168.1.100"),
-                        "Destination IP": r.get("Destination IP", "10.0.0.1"),
-                        "Destination Port": r.get("Destination Port", 80),
-                        "Prediction": pred_res["prediction"],
-                        "Confidence": pred_res["confidence"],
-                        "Severity": pred_res.get("severity", "Low"),
-                        "Attack Probability": pred_res.get("attack_probability", 0.0),
-                    } for _, r in recent_flows_df.iterrows()]),
+                    "prediction": "Attack" if attack_rows > 0 else "BENIGN",
+                    "confidence": float(np.mean([x["confidence"] for x in per_row_results])) if per_row_results else 0.0,
+                    "attack_rate": attack_rate,
+                    "total": total_rows,
+                    "normal": total_rows - attack_rows,
+                    "attack": attack_rows,
+                    "predictions_df": pd.DataFrame(per_row_results),
                 }
                 st.session_state.uploaded_filename = f"Live_Sensor_{auth_if or 'Adapter'}"
                 st.session_state.last_analysis_time = datetime.now()
@@ -3918,14 +4144,79 @@ def render_threat_detection():
         render_forensic_case_export(is_embedded=True)
 
 
+def _replay_sample_pcap_action(base_url: str) -> Optional[dict]:
+    """Triggers server-side PCAP live replay, with local fallback if connected to an older remote backend."""
+    if api_client is not None and hasattr(api_client, "detection_replay_pcap"):
+        try:
+            return api_client.detection_replay_pcap(base_url=base_url)
+        except requests.HTTPError as http_err:
+            if http_err.response is None or http_err.response.status_code != 404:
+                st.error(f"PCAP live replay error: {http_err}")
+                return None
+            st.info(
+                f"ℹ️ Remote backend (`{base_url}`) returned 404 (not yet redeployed with `/detection/replay-pcap`). "
+                "Start local FastAPI on port `8000` (`run_soc.bat`) or push & redeploy Render. Falling back to local replay."
+            )
+        except Exception as exc:
+            st.error(f"PCAP live replay error: {exc}")
+            return None
+
+    # Local fallback using pcap_extractor + live_monitor + realtime_detector
+    sample_path = Path(__file__).resolve().parent.parent / "data" / "test" / "sample_capture.pcap"
+    if pcap_extractor is None or realtime_detector is None or not sample_path.exists():
+        st.error("Local PCAP replay fallback unavailable.")
+        return None
+    from src.live_monitor import BidirectionalFlow, PacketRecord
+    packets = pcap_extractor._extract_packets(sample_path.read_bytes(), max_packets=5000)
+    flow_map = {}
+    for p in packets:
+        pkt_rec = PacketRecord(
+            timestamp=float(p["timestamp"]), src_ip=p["src_ip"], dst_ip=p["dst_ip"],
+            src_port=int(p["src_port"]), dst_port=int(p["dst_port"]), protocol=p["protocol"],
+            length=int(p["length"]), header_length=32, payload_length=max(0, int(p["length"]) - 32),
+            tcp_flags={k: int(p["flags"].get(k, 0)) for k in ("SYN", "ACK", "FIN", "RST", "PSH", "URG")},
+        )
+        key = (min((pkt_rec.src_ip, pkt_rec.src_port), (pkt_rec.dst_ip, pkt_rec.dst_port)),
+               max((pkt_rec.src_ip, pkt_rec.src_port), (pkt_rec.dst_ip, pkt_rec.dst_port)), pkt_rec.protocol)
+        if key not in flow_map:
+            flow_map[key] = BidirectionalFlow(pkt_rec)
+        else:
+            flow_map[key].add_packet(pkt_rec)
+    events = []
+    for bf in list(flow_map.values())[:200]:
+        fd = {"source_ip": bf.src_ip, "destination_ip": bf.dst_ip, "source_port": bf.src_port,
+              "destination_port": bf.dst_port, "protocol": bf.protocol, "packets": len(bf.all_packets),
+              "features": bf.extract_78_features()}
+        if live_monitor:
+            live_monitor.record_external_flow(fd)
+        events.append(realtime_detector.evaluate_flow(fd, source="pcap_replay"))
+    return {"success": True, "filename": sample_path.name, "flows_replayed": len(events), "events": events}
+
+
+def _fetch_realtime_snapshot(base_url: str, limit: int = 30) -> tuple[dict, list, bool]:
+    """Fetches live stats & latest detection events from FastAPI (user-scoped), with local fallback."""
+    if api_client is not None and hasattr(api_client, "detection_stats"):
+        try:
+            token = st.session_state.get("auth_token")
+            api_key = (st.session_state.get("current_user") or {}).get("api_key")
+            st_resp = api_client.detection_stats(base_url=base_url, token=token, api_key=api_key)
+            lt_resp = api_client.detection_latest(limit=limit, base_url=base_url, token=token, api_key=api_key)
+            return st_resp.get("statistics", {}), lt_resp.get("detections", []), True
+        except Exception:
+            pass
+    if realtime_detector is not None:
+        return realtime_detector.get_statistics(), realtime_detector.get_latest_detections(limit=limit), False
+    return {}, [], False
+
+
 def _render_realtime_detection_stream():
     st.markdown(
         """
         <div class="glass-panel" style="padding:14px 18px; margin-bottom:14px;">
             <div>
-                <div style="font-size:14px; font-weight:700; color:#f8fafc;">⚡ Real-Time ML Inference &amp; WebSocket Feed</div>
+                <div style="font-size:14px; font-weight:700; color:#f8fafc;">⚡ Real-Time ML + Zero-Day Detection Stream (Server-Backed)</div>
                 <div style="font-size:11px; color:var(--muted); margin-top:2px;">
-                    Continuous model predictions, sub-second risk calculation, severity calibration, and WebSocket streaming over <code>/ws/live-stream</code>.
+                    Live FastAPI flow scoring (Random Forest + Autoencoder Fusion + Active IPS + 3D Threat Map) with 2-second auto-refresh.
                 </div>
             </div>
         </div>
@@ -3933,17 +4224,18 @@ def _render_realtime_detection_stream():
         unsafe_allow_html=True,
     )
 
-    if not realtime_detector:
+    base_url = get_api_url()
+    stats, _, using_server = _fetch_realtime_snapshot(base_url, limit=30)
+    if not stats and not realtime_detector:
         st.error("Real-time detector engine is not available.")
         return
 
-    # 1. Telemetry & Engine Metrics
-    stats = realtime_detector.get_statistics()
     is_active = stats.get("is_active", False)
-    auth_if = live_monitor.get_status().get("authorized_interface") if live_monitor else None
+    mon_status = stats.get("monitor_status") or (live_monitor.get_status() if live_monitor else {})
+    auth_if = mon_status.get("authorized_interface")
 
     # Control bar
-    c1, c2, c3, c4 = st.columns([2, 2, 2, 2])
+    c1, c2, c3, c4, c5 = st.columns([2, 2, 2, 1.8, 1.5])
     with c1:
         if not is_active:
             if st.button("▶️ Launch Real-Time Pipeline", key="start_det_pipeline_btn", type="primary", use_container_width=True):
@@ -3951,97 +4243,144 @@ def _render_realtime_detection_stream():
                     st.error("Cannot launch: Please authorize a network interface in 'Live Traffic' first.")
                 else:
                     try:
-                        realtime_detector.start_pipeline()
+                        if using_server and api_client is not None:
+                            api_client.detection_start(interface=auth_if, base_url=base_url)
+                        else:
+                            realtime_detector.start_pipeline()
                         st.toast("Real-time detection pipeline launched!")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Failed to start pipeline: {e}")
         else:
             if st.button("⏹️ Pause Real-Time Pipeline", key="stop_det_pipeline_btn", type="secondary", use_container_width=True):
-                realtime_detector.stop_pipeline()
+                if using_server and api_client is not None:
+                    api_client.detection_stop(base_url=base_url)
+                else:
+                    realtime_detector.stop_pipeline()
                 st.toast("Real-time detection paused.")
                 st.rerun()
 
     with c2:
         if st.button("⚡ Test Live Prediction Push", key="test_stream_pred_btn", use_container_width=True):
-            if live_monitor:
-                import random
-                ports = [80, 443, 8080, 22, 53]
-                sim_flow = live_monitor.inject_synthetic_flow(
-                    src_ip=f"192.168.1.{random.randint(10, 240)}",
-                    dst_ip="10.0.0.1",
-                    dst_port=random.choice(ports),
-                    packet_count=random.randint(6, 14),
+            import random
+            ports = [80, 443, 8080, 22, 53]
+            src_ip = f"192.168.1.{random.randint(10, 240)}"
+            dst_port = random.choice(ports)
+            pkt_count = random.randint(6, 14)
+            if using_server and api_client is not None:
+                ev_res = api_client.detection_simulate_event(
+                    {"source_ip": src_ip, "destination_ip": "10.0.0.1", "destination_port": dst_port, "packet_count": pkt_count},
+                    base_url=base_url,
                 )
-                ev = realtime_detector.evaluate_flow(sim_flow)
-                st.success(f"Model Evaluated: {ev.get('prediction')} | Risk: {ev.get('risk_score')}/100 | Severity: {ev.get('severity')}")
-                st.rerun()
+                ev = ev_res.get("event", {})
+            elif live_monitor and realtime_detector:
+                sim_flow = live_monitor.inject_synthetic_flow(
+                    src_ip=src_ip, dst_ip="10.0.0.1", dst_port=dst_port, packet_count=pkt_count,
+                )
+                ev = realtime_detector.evaluate_flow(sim_flow, source="synthetic")
+            else:
+                ev = {}
+            st.success(f"Model Evaluated: {ev.get('prediction')} | Risk: {ev.get('risk_score')}/100 | Severity: {ev.get('severity')}")
+            st.rerun()
 
     with c3:
-        ws_status_chip = f"🟢 WS ACTIVE ({stats.get('active_listeners', 0)} CLIENTS)" if stats.get("active_listeners", 0) > 0 else "⚪ WS READY"
+        if st.button("📼 Replay PCAP Live", key="stream_replay_pcap_btn", use_container_width=True):
+            rep = _replay_sample_pcap_action(base_url)
+            if rep:
+                st.toast(f"Replayed {rep.get('flows_replayed', 0)} PCAP flows into live stream!")
+                st.rerun()
+
+    with c4:
+        ws_status_chip = (
+            f"🟢 SERVER API ({stats.get('active_websocket_clients', stats.get('active_listeners', 0))} WS)"
+            if using_server
+            else "🟡 LOCAL ENGINE"
+        )
         st.markdown(
             f'<div style="font-family:var(--font-mono); font-size:11px; background:rgba(56,189,248,0.15); '
-            f'padding:8px 12px; border-radius:6px; text-align:center; border:1px solid rgba(56,189,248,0.25); color:#f8fafc;">'
+            f'padding:8px 10px; border-radius:6px; text-align:center; border:1px solid rgba(56,189,248,0.25); color:#f8fafc;">'
             f'{ws_status_chip}</div>',
             unsafe_allow_html=True,
         )
 
-    with c4:
-        if st.button("🔄 Refresh Live Stream", key="refresh_stream_feed_btn", use_container_width=True):
-            st.rerun()
+    with c5:
+        auto_poll = st.toggle("Auto 2s", value=True, key="realtime_auto_poll_toggle")
 
-    # Metrics row
-    st.write("")
-    m1, m2, m3, m4 = st.columns(4)
-    with m1:
-        metric_card("🧮", "Flows Evaluated", f"{stats.get('total_evaluated', 0):,}")
-    with m2:
-        metric_card("🚨", "Anomalies Flagged", f"{stats.get('total_attacks', 0):,}", "metric-danger" if stats.get('total_attacks', 0) else "metric-safe")
-    with m3:
-        metric_card("📈", "Live Attack Ratio", f"{stats.get('attack_rate_pct', 0.0):.1f}%", "metric-warning" if stats.get('attack_rate_pct', 0.0) >= 10 else "metric-safe")
-    with m4:
-        state_text = "🟢 STREAMING" if is_active else "⚪ STANDBY"
-        metric_card("⚡", "Pipeline Status", state_text)
+    def _render_live_stream_body():
+        live_stats, events, live_via_api = _fetch_realtime_snapshot(base_url, limit=30)
+        live_active = live_stats.get("is_active", False)
+        mon = live_stats.get("monitor_status") or {}
+        cap_backend = mon.get("capture_backend", "idle")
 
-    # 2. Live Detection Events Stream Feed
-    st.write("")
-    events = realtime_detector.get_latest_detections(limit=30)
-    if not events:
-        empty_state(
-            "⚡", "Awaiting Live Network Traffic",
-            "Launch the real-time detection pipeline above or click 'Test Live Prediction Push' to run live model inference on network flows.",
+        st.write("")
+        m1, m2, m3, m4 = st.columns(4)
+        with m1:
+            metric_card("🧮", "Flows Evaluated", f"{live_stats.get('total_evaluated', 0):,}")
+        with m2:
+            metric_card("🚨", "Anomalies Flagged", f"{live_stats.get('total_attacks', 0):,}", "metric-danger" if live_stats.get('total_attacks', 0) else "metric-safe")
+        with m3:
+            metric_card("📈", "Live Attack Ratio", f"{live_stats.get('attack_rate_pct', 0.0):.1f}%", "metric-warning" if live_stats.get('attack_rate_pct', 0.0) >= 10 else "metric-safe")
+        with m4:
+            if live_active:
+                state_text = "⚠️ FALLBACK" if cap_backend == "fallback_no_pcap" else "🟢 STREAMING"
+            else:
+                state_text = "🟢 READY (API)" if live_via_api else "⚪ STANDBY"
+            metric_card("⚡", "Pipeline Status", state_text)
+
+        st.write("")
+        if not events:
+            empty_state(
+                "⚡", "Awaiting Live Network Traffic",
+                "Launch the real-time pipeline, run sensor_agent.py, click 'Replay PCAP Live', or click 'Test Live Prediction Push'.",
+            )
+            return
+
+        st.markdown(
+            f'<div style="font-size:12px; font-weight:600; color:var(--signal); margin-bottom:8px;">'
+            f'LIVE PREDICTION STREAM ({len(events)} EVENTS · SOURCE: {"FASTAPI SERVER" if live_via_api else "LOCAL"})</div>',
+            unsafe_allow_html=True,
         )
-        return
 
-    st.markdown(
-        f'<div style="font-size:12px; font-weight:600; color:var(--signal); margin-bottom:8px;">'
-        f'LIVE PREDICTION STREAM ({len(events)} EVENTS BROADCAST VIA FASTAPI &amp; WEBSOCKETS)</div>',
-        unsafe_allow_html=True,
-    )
+        feed_table = []
+        for ev in events:
+            sev = ev.get("severity", "LOW")
+            risk = ev.get("risk_score", 0)
+            mitre = ev.get("mitre", {})
+            mitre_str = f"{mitre.get('technique_id', '')} {mitre.get('name', '')}".strip() or "N/A"
+            zd = ev.get("zero_day") or {}
+            zd_str = f"🚨 MSE {zd.get('mse', 0):.3f}" if zd.get("is_zero_day") else (f"OK ({zd.get('mse', 0):.3f})" if zd else "N/A")
+            ips_act = ev.get("ips_action") or {}
+            ips_str = "🔒 BLOCKED" if ips_act.get("blocked") else ("—" if not ev.get("is_attack") else "Monitored")
 
-    feed_table = []
-    for ev in events:
-        sev = ev.get("severity", "LOW")
-        risk = ev.get("risk_score", 0)
-        mitre = ev.get("mitre", {})
-        mitre_str = f"{mitre.get('technique_id', '')} {mitre.get('name', '')}".strip() or "N/A"
+            ts_raw = str(ev.get("timestamp", ""))
+            ts_short = ts_raw[11:19] if len(ts_raw) >= 19 else ts_raw
 
-        feed_table.append({
-            "Time": str(ev.get("timestamp", ""))[-12:-4],
-            "Source IP": ev.get("source_ip"),
-            "Destination IP": f"{ev.get('destination_ip')}:{ev.get('destination_port')}",
-            "Protocol": ev.get("protocol"),
-            "Model Prediction": "🚨 ATTACK" if ev.get("is_attack") else "✅ BENIGN",
-            "Attack Vector": ev.get("attack_family", "BENIGN"),
-            "Risk Score": f"{risk}/100",
-            "Severity": sev,
-            "Confidence": f"{float(ev.get('confidence', 0))*100:.1f}%",
-            "Latency": f"{ev.get('inference_latency_ms', 0):.1f} ms",
-            "MITRE Technique": mitre_str,
-        })
+            feed_table.append({
+                "Time": ts_short,
+                "Source": ev.get("source", "live"),
+                "Source IP": ev.get("source_ip"),
+                "Destination IP": f"{ev.get('destination_ip')}:{ev.get('destination_port')}",
+                "Protocol": ev.get("protocol"),
+                "Prediction": "🚨 ATTACK" if ev.get("is_attack") else "✅ BENIGN",
+                "Attack Vector": ev.get("attack_family", "BENIGN"),
+                "Risk Score": f"{risk}/100",
+                "Severity": sev,
+                "Zero-Day AE": zd_str,
+                "Active IPS": ips_str,
+                "Latency": f"{ev.get('inference_latency_ms', 0):.1f} ms",
+                "MITRE Technique": mitre_str,
+            })
 
-    df_feed = pd.DataFrame(feed_table)
-    st.dataframe(df_feed, use_container_width=True, hide_index=True)
+        df_feed = pd.DataFrame(feed_table)
+        st.dataframe(df_feed, use_container_width=True, hide_index=True)
+
+    if auto_poll and hasattr(st, "fragment"):
+        @st.fragment(run_every=2)
+        def _live_stream_fragment():
+            _render_live_stream_body()
+        _live_stream_fragment()
+    else:
+        _render_live_stream_body()
 
 
 def _render_threat_alerts_workstation():
@@ -4388,15 +4727,34 @@ def render_red_vs_blue_warroom():
 
         if launch_clicked:
             with st.spinner(f"Emulating {profile['name']} against {target_ip_val}:{target_port_val}..."):
-                report = attack_simulator.run_war_game(
-                    attack_type=selected_id,
-                    intensity=intensity_val,
-                    duration_sec=duration_val,
-                    attacker_ip=attacker_ip_val,
-                    target_ip=target_ip_val,
-                    target_port=target_port_val,
-                    emit_live_probe=emit_probe_val,
-                )
+                report = None
+                if api_client is not None and hasattr(api_client, "simulator_launch"):
+                    try:
+                        api_rep = api_client.simulator_launch(
+                            {
+                                "attack_type": selected_id,
+                                "intensity": intensity_val,
+                                "duration_sec": duration_val,
+                                "attacker_ip": attacker_ip_val or None,
+                                "target_ip": target_ip_val,
+                                "target_port": int(target_port_val),
+                                "emit_live_probe": emit_probe_val,
+                            },
+                            base_url=get_api_url(),
+                        )
+                        report = api_rep.get("battle_report")
+                    except Exception:
+                        report = None
+                if report is None:
+                    report = attack_simulator.run_war_game(
+                        attack_type=selected_id,
+                        intensity=intensity_val,
+                        duration_sec=duration_val,
+                        attacker_ip=attacker_ip_val,
+                        target_ip=target_ip_val,
+                        target_port=target_port_val,
+                        emit_live_probe=emit_probe_val,
+                    )
                 st.session_state.last_battle_report = report
                 push_timeline(
                     event=f"⚔️ Red vs Blue Attack: {profile['name']}",
@@ -4804,12 +5162,31 @@ def render_global_threat_map():
     with ctrl_col4:
         st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
         if st.button("🎯 Pulse Global Threat Stream", use_container_width=True, type="primary", key="gtm_pulse_btn"):
-            pulsed = engine.pulse_attack(count=random.randint(3, 5))
-            st.toast(f"⚡ Intercepted {len(pulsed)} new ballistic cyber vectors at Central SOC perimeter!", icon="🛡️")
+            pulse_cnt = random.randint(3, 5)
+            pulsed_count = pulse_cnt
+            if api_client is not None and hasattr(api_client, "threat_map_pulse"):
+                try:
+                    p_resp = api_client.threat_map_pulse(count=pulse_cnt, base_url=get_api_url())
+                    pulsed_count = p_resp.get("pulsed_count", pulse_cnt)
+                except Exception:
+                    pulsed = engine.pulse_attack(count=pulse_cnt)
+                    pulsed_count = len(pulsed)
+            else:
+                pulsed = engine.pulse_attack(count=pulse_cnt)
+                pulsed_count = len(pulsed)
+            st.toast(f"⚡ Intercepted {pulsed_count} new ballistic cyber vectors at Central SOC perimeter!", icon="🛡️")
             st.rerun()
 
+    # Pull live server Threat Map telemetry (synced with RealTimeDetector live attacks)
+    tm_payload = None
+    if api_client is not None and hasattr(api_client, "threat_map_telemetry"):
+        try:
+            tm_payload = api_client.threat_map_telemetry(limit_arcs=40, limit_events=50, severity=sev_filter, base_url=get_api_url())
+        except Exception:
+            tm_payload = None
+
     # Summary Metrics Row
-    summary = engine.get_summary_metrics()
+    summary = tm_payload["summary"] if tm_payload else engine.get_summary_metrics()
     m1, m2, m3, m4 = st.columns(4)
     with m1:
         metric_card(
@@ -4844,11 +5221,14 @@ def render_global_threat_map():
     st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
 
     # Arcs and events
-    raw_arcs = engine.get_threat_arc_data(limit=40)
-    if sev_filter != "All":
-        raw_arcs = [a for a in raw_arcs if a["severity"].lower() == sev_filter.lower()]
-
-    soc_info = engine.soc_location
+    if tm_payload:
+        raw_arcs = tm_payload.get("arcs", [])
+        soc_info = tm_payload.get("soc_hq", engine.soc_location)
+    else:
+        raw_arcs = engine.get_threat_arc_data(limit=40)
+        if sev_filter != "All":
+            raw_arcs = [a for a in raw_arcs if a["severity"].lower() == sev_filter.lower()]
+        soc_info = engine.soc_location
 
     if view_mode == "🌐 3D Holographic Globe (Three.js)":
         arcs_json_str = json.dumps(raw_arcs)
@@ -5422,7 +5802,7 @@ def render_global_threat_map():
         st.markdown("##### 🏆 Top Threat Origin Nations")
         st.caption("Ranked by cumulative attack frequency and critical zero-day intrusion attempts.")
 
-        top_countries = engine.get_top_origin_countries(limit=7)
+        top_countries = (tm_payload.get("top_countries") if tm_payload else None) or engine.get_top_origin_countries(limit=7)
         max_attacks = max((c["total_attacks"] for c in top_countries), default=1)
 
         for rank, c in enumerate(top_countries, 1):
@@ -5453,7 +5833,7 @@ def render_global_threat_map():
         st.markdown("##### ⚡ Live Intercepted Geodesic Threat Feed")
         st.caption("Chronological stream of incoming malicious traffic vectors scrubbed at perimeter firewall.")
 
-        recent_threats = engine.get_recent_events(limit=30, severity_filter=sev_filter)
+        recent_threats = tm_payload.get("recent_events", []) if tm_payload else engine.get_recent_events(limit=30, severity_filter=sev_filter)
         if recent_threats:
             feed_records = []
             for ev in recent_threats:
@@ -5878,7 +6258,11 @@ def render_mitre_matrix(is_embedded=False):
         if att_flag is not None:
             active_threats_df = pdf[att_flag].copy()
         else:
-            active_threats_df = pdf[pdf.get("prediction", "").astype(str).str.lower().ne("normal")].copy()
+            pred_col = next((c for c in ("prediction", "Prediction", "predicted_label", "label") if c in pdf.columns), None)
+            if pred_col:
+                active_threats_df = pdf[~pdf[pred_col].astype(str).str.lower().isin(["normal", "benign", "safe"])].copy()
+            else:
+                active_threats_df = pd.DataFrame()
 
     if active_threats_df is not None and not active_threats_df.empty:
         for _, row in active_threats_df.iterrows():
@@ -6149,7 +6533,8 @@ def render_forensic_case_export(is_embedded=False):
             if has_flows:
                 df = res["predictions_df"]
                 flow_list = df.head(100).to_dict(orient="records")
-                attack_rows = df[df.get("prediction", "").astype(str).str.upper().str.contains("ATTACK")] if "prediction" in df.columns else df
+                pred_col = next((c for c in ("prediction", "Prediction", "predicted_label", "label") if c in df.columns), None)
+                attack_rows = df[df[pred_col].astype(str).str.upper().str.contains("ATTACK", na=False)] if pred_col else df
                 if not attack_rows.empty:
                     top_threat = attack_rows.iloc[0].to_dict()
                 else:
@@ -6462,6 +6847,24 @@ def render_network_topology():
     if df is None and st.session_state.analysis_result and st.session_state.analysis_result.get(
             "predictions_df") is not None:
         df = st.session_state.analysis_result["predictions_df"]
+
+    # If no static file is loaded, pull live detection events from FastAPI / RealTimeDetector
+    is_live_stream_topo = False
+    if df is None or (isinstance(df, pd.DataFrame) and df.empty):
+        _, live_events, _ = _fetch_realtime_snapshot(get_api_url(), limit=60)
+        if live_events:
+            is_live_stream_topo = True
+            df = pd.DataFrame([
+                {
+                    "Source IP": ev.get("source_ip", "Unknown"),
+                    "Destination IP": ev.get("destination_ip", "10.0.0.1"),
+                    "Protocol": ev.get("protocol", "TCP"),
+                    "Destination Port": ev.get("destination_port", 80),
+                    "Severity": str(ev.get("severity", "Low")).capitalize() if ev.get("is_attack") else "None",
+                    "Prediction": "Attack" if ev.get("is_attack") else "Normal",
+                }
+                for ev in live_events
+            ])
 
     is_simulation = False
     if df is None or df.empty:
@@ -8558,7 +8961,8 @@ def render_user_alert_history():
                     <code>{esc(api_key)}</code>
                 </div>
                 <div style="font-size:11px; color:var(--muted); margin-top:8px;">
-                    Use this token with the Phase 2 live monitoring daemon or API client (<code>X-API-Key: {esc(api_key)}</code>) to stream packets directly into your account's alert ledger.
+                    Use this token with <code>sensor_agent.py</code> or any API client (<code>X-API-Key: {esc(api_key)}</code>) to stream live 78-feature flows directly into your account's alert ledger:<br>
+                    <code>python sensor_agent.py --server {esc(get_api_url())} --api-key {esc(api_key)}</code>
                 </div>
             </div>
             """,

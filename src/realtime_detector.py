@@ -31,6 +31,38 @@ except Exception:
     except Exception:
         active_ips = None
 
+try:
+    from zero_day_engine import zero_day_engine
+except Exception:
+    try:
+        from src.zero_day_engine import zero_day_engine
+    except Exception:
+        zero_day_engine = None
+
+try:
+    from threat_map_engine import global_threat_map_engine
+except Exception:
+    try:
+        from src.threat_map_engine import global_threat_map_engine
+    except Exception:
+        global_threat_map_engine = None
+
+try:
+    from notification_engine import notification_engine
+except Exception:
+    try:
+        from src.notification_engine import notification_engine
+    except Exception:
+        notification_engine = None
+
+try:
+    import database
+except Exception:
+    try:
+        from src import database
+    except Exception:
+        database = None
+
 
 # Mapping attack families to MITRE ATT&CK Matrix techniques
 MITRE_ATTACK_MAPPING = {
@@ -61,6 +93,15 @@ class RealTimeDetector:
         self._total_evaluated = 0
         self._total_attacks = 0
         self._is_active = False
+
+        # Rolling MSE baseline for adaptive zero-day gating. Live-reconstructed
+        # flows have a systematic reconstruction offset versus CICIDS training
+        # CSVs, so the static 95th-percentile threshold cannot be applied
+        # directly on the live path. We flag only flows that are extreme
+        # outliers relative to the recent live-traffic manifold.
+        self._ae_mse_baseline: Deque[float] = deque(maxlen=64)
+        self._ae_baseline_min_samples = 8
+        self._ae_baseline_multiplier = 4.0
 
     # --------------------------------------------------------------------------
     # SUBSCRIBER MANAGEMENT (FOR WEBSOCKETS)
@@ -93,10 +134,16 @@ class RealTimeDetector:
     # DETECTION & RISK SCORING PIPELINE
     # --------------------------------------------------------------------------
 
-    def evaluate_flow(self, flow_dict: Dict[str, Any]) -> Dict[str, Any]:
+    def evaluate_flow(
+        self,
+        flow_dict: Dict[str, Any],
+        user_id: Optional[int] = None,
+        source: str = "live_capture",
+    ) -> Dict[str, Any]:
         """
-        Runs ML inference on a reconstructed 5-tuple flow, calculates risk and severity,
-        and assigns MITRE techniques if an attack is identified.
+        Runs ML inference + Zero-Day Autoencoder fusion on a reconstructed 5-tuple flow,
+        calculates risk and severity, assigns MITRE techniques, updates 3D Threat Map,
+        persists/deduplicates alerts, evaluates Active IPS auto-blocking, and broadcasts via WebSocket.
         """
         features_dict = flow_dict.get("features", {})
         if not features_dict:
@@ -114,6 +161,83 @@ class RealTimeDetector:
         confidence = float(pred_res.get("confidence", 0.95))
         attack_prob = float(pred_res.get("attack_probability", 0.0))
         is_attack = bool(pred_res.get("is_attack", False) or pred_label == "ATTACK" or attack_prob >= 0.50)
+
+        # Unsupervised Autoencoder Zero-Day Dual-Engine Fusion
+        # The autoencoder is only allowed to escalate a BENIGN supervised
+        # verdict to ZERO_DAY when (a) the flow is a complete bidirectional
+        # session (one-packet/one-direction capture fragments are unreliable),
+        # and (b) its reconstruction error is an extreme outlier versus the
+        # rolling live-traffic baseline. This keeps benign live traffic BENIGN
+        # while preserving relative novelty detection.
+        zero_day_info: Optional[Dict[str, Any]] = None
+        if zero_day_engine is not None and getattr(zero_day_engine, "is_loaded", False):
+            try:
+                fusion = zero_day_engine.dual_engine_fusion(
+                    rf_prediction=pred_label,
+                    rf_attack_probability=attack_prob,
+                    flow_features=features_dict,
+                )
+                ae_res = fusion.get("autoencoder", {})
+                ae_mse = float(ae_res.get("reconstruction_error", 0.0))
+                ae_threshold = float(ae_res.get("threshold", 0.0))
+
+                is_bidirectional = float(features_dict.get("Total Backward Packets", 0) or 0) >= 1
+
+                # Adaptive threshold: static training threshold OR a multiple
+                # of the live baseline median (whichever is higher).
+                with self._lock:
+                    baseline_snapshot = list(self._ae_mse_baseline)
+                if baseline_snapshot:
+                    baseline_median = float(np.median(baseline_snapshot))
+                else:
+                    baseline_median = 0.0
+                adaptive_threshold = max(
+                    ae_threshold,
+                    self._ae_baseline_multiplier * baseline_median,
+                )
+
+                escalated = (
+                    fusion.get("status") == "ZERO_DAY_ANOMALY"
+                    and not is_attack
+                    and is_bidirectional
+                    and ae_mse > adaptive_threshold
+                    and len(baseline_snapshot) >= self._ae_baseline_min_samples
+                )
+
+                zero_day_info = {
+                    "status": "ZERO_DAY_ANOMALY" if escalated else fusion.get("status"),
+                    "is_zero_day": bool(ae_res.get("is_zero_day", False)) and escalated,
+                    "mse": ae_mse,
+                    "threshold": ae_threshold,
+                    "adaptive_threshold": round(adaptive_threshold, 4),
+                    "baseline_median_mse": round(baseline_median, 4),
+                    "baseline_samples": len(baseline_snapshot),
+                    "gated_reason": (
+                        None if escalated else (
+                            "calibrating_baseline" if len(baseline_snapshot) < self._ae_baseline_min_samples
+                            else "incomplete_unidirectional_flow" if not is_bidirectional
+                            else "below_adaptive_threshold"
+                        )
+                    ),
+                }
+
+                # Feed the rolling baseline with benign flows only, so attack
+                # reconstruction errors do not inflate the reference manifold.
+                if not escalated and not is_attack:
+                    with self._lock:
+                        self._ae_mse_baseline.append(ae_mse)
+
+                if escalated:
+                    is_attack = True
+                    mse_val = ae_mse
+                    thr_val = max(1e-6, adaptive_threshold)
+                    ratio = mse_val / thr_val
+                    # Scale confidence/risk by how severely the flow violates the benign manifold
+                    zd_conf = round(min(0.99, max(0.88, 0.85 + 0.05 * min(3.0, ratio))), 4)
+                    attack_prob = max(attack_prob, zd_conf)
+                    confidence = max(confidence, zd_conf)
+            except Exception:
+                pass
 
         # Dynamic Risk Scoring (0 to 100 scale)
         if is_attack:
@@ -136,23 +260,38 @@ class RealTimeDetector:
         attack_family = "BENIGN"
         mitre_info = {}
         if is_attack:
-            try:
-                mc_res = self.classifier.classify_flow(features_dict, dataset="CICIDS-2017")
-                attack_family = mc_res.get("predicted_class", "ANOMALY")
-            except Exception:
-                attack_family = "DOS" if features_dict.get("Destination Port") in (80, 443) else "PORTSCAN"
-            mitre_info = MITRE_ATTACK_MAPPING.get(attack_family, MITRE_ATTACK_MAPPING["ANOMALY"])
+            if zero_day_info and zero_day_info.get("status") == "ZERO_DAY_ANOMALY":
+                attack_family = "ZERO_DAY"
+                mitre_info = {
+                    "technique_id": "T1190",
+                    "name": "Zero-Day / Novel Exploit Anomaly",
+                    "tactic": "Initial Access",
+                }
+            else:
+                try:
+                    mc_res = self.classifier.classify_flow(features_dict, dataset="CICIDS-2017")
+                    attack_family = mc_res.get("predicted_class", "ANOMALY")
+                except Exception:
+                    attack_family = "DOS" if features_dict.get("Destination Port") in (80, 443) else "PORTSCAN"
+                mitre_info = MITRE_ATTACK_MAPPING.get(attack_family, MITRE_ATTACK_MAPPING["ANOMALY"])
+
+        src_ip = flow_dict.get("source_ip") or flow_dict.get("src_ip") or "Unknown"
+        dst_ip = flow_dict.get("destination_ip") or flow_dict.get("dst_ip") or "Unknown"
+        src_port = int(flow_dict.get("source_port") or flow_dict.get("src_port") or 0)
+        dst_port = int(flow_dict.get("destination_port") or flow_dict.get("dst_port") or features_dict.get("Destination Port", 0))
+        proto = flow_dict.get("protocol") or flow_dict.get("proto") or "TCP"
 
         # Format detection event
         event = {
             "type": "flow_detection",
+            "source": source,
             "event_id": f"det_{int(time.time() * 1000)}_{np.random.randint(100, 999)}",
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "source_ip": flow_dict.get("source_ip", "Unknown"),
-            "destination_ip": flow_dict.get("destination_ip", "Unknown"),
-            "source_port": flow_dict.get("source_port", 0),
-            "destination_port": flow_dict.get("destination_port", int(features_dict.get("Destination Port", 0))),
-            "protocol": flow_dict.get("protocol", "TCP"),
+            "source_ip": src_ip,
+            "destination_ip": dst_ip,
+            "source_port": src_port,
+            "destination_port": dst_port,
+            "protocol": proto,
             "prediction": "ATTACK" if is_attack else "BENIGN",
             "attack_family": attack_family,
             "is_attack": is_attack,
@@ -165,7 +304,11 @@ class RealTimeDetector:
             "flow_bytes_per_sec": float(features_dict.get("Flow Bytes/s", 0.0)),
             "inference_latency_ms": latency_ms,
             "mitre": mitre_info,
+            "zero_day": zero_day_info,
         }
+
+        # Tag event with the user_id who triggered it so per-user filtering works
+        event["user_id"] = user_id
 
         with self._lock:
             self._total_evaluated += 1
@@ -180,6 +323,30 @@ class RealTimeDetector:
                 event["ips_action"] = ips_action
             except Exception:
                 pass
+
+        # Feed Global 3D Threat Map & Deduplicated Persistent Alert Ledger on Attacks
+        if is_attack:
+            if global_threat_map_engine is not None:
+                try:
+                    global_threat_map_engine.record_detection_event(event)
+                except Exception:
+                    pass
+
+            if notification_engine is not None:
+                try:
+                    target_uid = user_id
+                    if target_uid is None and database is not None:
+                        database.init_db()
+                        default_u = database.get_user_by_id(1)
+                        target_uid = default_u["id"] if default_u else None
+                    if target_uid is not None:
+                        notif_res = notification_engine.process_incoming_alert(
+                            alert_payload=event,
+                            user_id=target_uid,
+                        )
+                        event["notification_status"] = notif_res.get("status")
+                except Exception:
+                    pass
 
         # Notify WebSockets
         self._broadcast(event)
@@ -215,23 +382,80 @@ class RealTimeDetector:
         res = live_monitor.stop_monitoring()
         return {"status": "stopped", "monitor_status": res}
 
-    def get_latest_detections(self, limit: int = 50) -> List[Dict[str, Any]]:
-        """Returns the most recent detection events from the ring-buffer."""
+    def reset_session(self) -> Dict[str, Any]:
+        """Per-user session reset: stops the pipeline, clears the detection
+        event ring buffer, throughput counters, and the adaptive zero-day
+        baseline so a newly signed-in analyst starts from a clean state.
+        """
+        self._is_active = False
+        live_monitor.reset_session()
         with self._lock:
-            recent = list(self._history)[-limit:]
-        return recent[::-1]  # Return in reverse chronological order (newest first)
+            cleared_events = len(self._history)
+            self._history.clear()
+            self._total_evaluated = 0
+            self._total_attacks = 0
+            self._ae_mse_baseline.clear()
+        return {
+            "status": "reset",
+            "cleared_events": cleared_events,
+        }
 
-    def get_statistics(self) -> Dict[str, Any]:
-        """Returns aggregate detection throughput and anomaly ratios."""
+    def get_latest_detections(
+        self,
+        limit: int = 50,
+        user_id: Optional[int] = None,
+        admin_all: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """Returns the most recent detection events.
+
+        When ``user_id`` is supplied and ``admin_all`` is False, only events
+        belonging to that user (or events with no user tag, e.g. auto-IPS /
+        HTTP-telemetry flows) are returned. Admins see everything.
+        """
         with self._lock:
-            rate = round((self._total_attacks / max(1, self._total_evaluated)) * 100, 2)
+            recent = list(self._history)
+
+        # Filter by user unless admin
+        if user_id is not None and not admin_all:
+            recent = [
+                e for e in recent
+                if e.get("user_id") is None or e.get("user_id") == user_id
+            ]
+
+        return recent[-limit:][::-1]  # newest first
+
+    def get_statistics(
+        self,
+        user_id: Optional[int] = None,
+        admin_all: bool = False,
+    ) -> Dict[str, Any]:
+        """Returns aggregate detection throughput and anomaly ratios.
+
+        When ``user_id`` is provided and ``admin_all`` is False, counters are
+        derived only from that user's events so each analyst sees their own
+        numbers, not the global total.
+        """
+        mon_status = live_monitor.get_status()
+        with self._lock:
+            if user_id is not None and not admin_all:
+                user_events = [
+                    e for e in self._history
+                    if e.get("user_id") is None or e.get("user_id") == user_id
+                ]
+                total_evaluated = len(user_events)
+                total_attacks = sum(1 for e in user_events if e.get("is_attack"))
+            else:
+                total_evaluated = self._total_evaluated
+                total_attacks = self._total_attacks
+            rate = round((total_attacks / max(1, total_evaluated)) * 100, 2)
             return {
                 "is_active": self._is_active,
-                "total_evaluated": self._total_evaluated,
-                "total_attacks": self._total_attacks,
+                "total_evaluated": total_evaluated,
+                "total_attacks": total_attacks,
                 "attack_rate_pct": rate,
                 "cached_events": len(self._history),
                 "active_listeners": len(self._listeners),
+                "monitor_status": mon_status,
             }
 
 

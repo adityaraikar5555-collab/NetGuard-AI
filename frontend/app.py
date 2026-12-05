@@ -59,6 +59,14 @@ except Exception:
     except Exception:
         active_ips = None
 
+try:
+    from http_telemetry import http_telemetry_monitor
+except Exception:
+    try:
+        from src.http_telemetry import http_telemetry_monitor
+    except Exception:
+        http_telemetry_monitor = None
+
 
 # ============================================================
 # FASTAPI APPLICATION
@@ -97,6 +105,14 @@ async def active_ips_gatekeeper(request: Request, call_next):
     Actively rejects blocked IPs with HTTP 403 Forbidden before any application
     or ML/LLM endpoint executes.
     """
+    # Capture the server event loop so background-thread detection events can
+    # schedule WebSocket broadcasts (run_coroutine_threadsafe) correctly.
+    try:
+        from backend.detection_routes import ws_manager as _ws_manager
+        _ws_manager._capture_loop()
+    except Exception:
+        pass
+
     if request.method != "OPTIONS" and active_ips is not None:
         client_ip = _extract_client_ip(request)
         if client_ip:
@@ -115,7 +131,28 @@ async def active_ips_gatekeeper(request: Request, call_next):
                     },
                     headers={"Access-Control-Allow-Origin": "*"},
                 )
-    return await call_next(request)
+
+    response = await call_next(request)
+
+    # Npcap-free Real-Time HTTP Telemetry Inspection
+    if request.method != "OPTIONS" and http_telemetry_monitor is not None:
+        try:
+            client_ip = _extract_client_ip(request)
+            req_len = int(request.headers.get("content-length") or 256)
+            resp_len = int(response.headers.get("content-length") or 512)
+            dst_port = int(request.url.port or 8000)
+            http_telemetry_monitor.observe_request(
+                client_ip=client_ip,
+                path=request.url.path,
+                dst_port=dst_port,
+                req_bytes=req_len,
+                resp_bytes=resp_len,
+                status_code=response.status_code,
+            )
+        except Exception:
+            pass
+
+    return response
 
 # Authentication & Multi-Tenant Alerts Router
 try:

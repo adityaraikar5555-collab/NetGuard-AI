@@ -449,10 +449,13 @@ class LiveNetworkMonitor:
 
         self._is_monitoring = False
         self._monitor_thread: Optional[threading.Thread] = None
+        self._reaper_thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
 
         self._packet_count = 0
         self._flow_count = 0
+        self._capture_backend = "idle"
+        self._capture_error: Optional[str] = None
 
         self._lock = threading.Lock()
         self._flow_queue: queue.Queue = queue.Queue(maxsize=5000)
@@ -486,6 +489,12 @@ class LiveNetworkMonitor:
                         "is_authorized": (guid == self._authorized_guid or name == self._authorized_interface),
                     })
                 if results:
+                    results.sort(
+                        key=lambda r: (
+                            0 if (r["ipv4"] != "0.0.0.0" and not r["is_loopback"]) else (1 if not r["is_loopback"] else 2),
+                            r["name"].lower(),
+                        )
+                    )
                     return results
             except Exception as _e:
                 pass
@@ -713,33 +722,60 @@ class LiveNetworkMonitor:
 
         self._stop_event.clear()
         self._is_monitoring = True
+        self._capture_error = None
+        self._capture_backend = "scapy" if _SCAPY_AVAILABLE else "fallback_no_pcap"
+
+        def _reaper_loop():
+            """Periodically flushes timed-out flows even while Scapy sniff() is blocking."""
+            while not self._stop_event.wait(1.0):
+                self._prune_expired_flows(on_flow_callback)
 
         def _sniff_loop():
             # Scapy sniffer if available
             if _SCAPY_AVAILABLE:
                 try:
-                    from scapy.all import sniff
-                    sniff(
-                        iface=self._authorized_guid or self._authorized_interface,
-                        prn=lambda pkt: self._handle_sniffed_packet(pkt, on_flow_callback),
-                        stop_filter=lambda _: self._stop_event.is_set(),
-                        store=False,
-                    )
-                    return
+                    from scapy.all import conf, sniff
+                    try:
+                        sniff(
+                            iface=self._authorized_guid or self._authorized_interface,
+                            prn=lambda pkt: self._handle_sniffed_packet(pkt, on_flow_callback),
+                            stop_filter=lambda _: self._stop_event.is_set(),
+                            store=False,
+                        )
+                        return
+                    except Exception as _l2_err:
+                        # On Windows without Npcap, try native Layer-3 socket if running as Administrator
+                        if platform.system() == "Windows" and hasattr(conf, "L3socket"):
+                            self._capture_backend = "scapy_l3"
+                            sniff(
+                                opened_socket=conf.L3socket(),
+                                prn=lambda pkt: self._handle_sniffed_packet(pkt, on_flow_callback),
+                                stop_filter=lambda _: self._stop_event.is_set(),
+                                store=False,
+                            )
+                            return
+                        raise _l2_err
                 except Exception as _scapy_err:
-                    pass
+                    self._capture_backend = "fallback_no_pcap"
+                    self._capture_error = str(_scapy_err)
 
-            # Simulation fallback if promiscuous driver is absent
-            while not self._stop_event.is_set():
-                time.sleep(0.5)
-                self._prune_expired_flows(on_flow_callback)
+            # Simulation / idle fallback if promiscuous driver is absent
+            while not self._stop_event.wait(0.5):
+                pass
 
+        self._reaper_thread = threading.Thread(target=_reaper_loop, daemon=True)
+        self._reaper_thread.start()
         self._monitor_thread = threading.Thread(target=_sniff_loop, daemon=True)
         self._monitor_thread.start()
+
+        # Give sniff_loop a brief moment to detect immediate driver errors (e.g. missing Npcap)
+        time.sleep(0.15)
 
         return {
             "status": "started",
             "authorized_interface": self._authorized_interface,
+            "capture_backend": self._capture_backend,
+            "capture_error": self._capture_error,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
@@ -787,8 +823,12 @@ class LiveNetworkMonitor:
         """Stops active monitoring and flushes all pending flows."""
         self._stop_event.set()
         self._is_monitoring = False
+        self._capture_backend = "idle"
+        self._capture_error = None
         if self._monitor_thread and self._monitor_thread.is_alive():
             self._monitor_thread.join(timeout=2.0)
+        if self._reaper_thread and self._reaper_thread.is_alive():
+            self._reaper_thread.join(timeout=2.0)
 
         # Flush remaining flows
         self._prune_expired_flows(None)
@@ -797,6 +837,28 @@ class LiveNetworkMonitor:
             "status": "stopped",
             "total_packets": self._packet_count,
             "total_flows": self._flow_count,
+        }
+
+    def reset_session(self) -> Dict[str, Any]:
+        """Full per-user session reset: stops capture and clears all live state.
+
+        Called when a new analyst signs in (or signs out) so the next session
+        never inherits packet counters, reconstructed flows, or buffers from a
+        previous user's live traffic page.
+        """
+        stop_result = self.stop_monitoring()
+        with self._lock:
+            self._active_flows.clear()
+            self._emitted_flows.clear()
+            self._packet_count = 0
+            self._flow_count = 0
+        return {
+            "status": "reset",
+            "previous_totals": {
+                "total_packets": stop_result.get("total_packets", 0),
+                "total_flows": stop_result.get("total_flows", 0),
+            },
+            "authorized_interface": self._authorized_interface,
         }
 
     def get_status(self) -> Dict[str, Any]:
@@ -810,29 +872,72 @@ class LiveNetworkMonitor:
                 "packets_captured": self._packet_count,
                 "total_flows_reconstructed": self._flow_count,
                 "emitted_flows_in_buffer": len(self._emitted_flows),
+                "capture_backend": self._capture_backend,
+                "capture_error": self._capture_error,
+                "scapy_available": _SCAPY_AVAILABLE,
             }
 
-    def get_recent_flows_df(self, limit: int = 50) -> pd.DataFrame:
-        """
-        Returns recent emitted flows with all 78 CICIDS features ready for prediction_engine.
+    def record_external_flow(self, flow_dict: Dict[str, Any], user_id: Optional[int] = None) -> Dict[str, Any]:
+        """Records an externally reconstructed flow (e.g. from remote sensor or HTTP telemetry)."""
+        features = flow_dict.get("features") or {}
+        pkts = int(
+            flow_dict.get("packets")
+            or (features.get("Total Fwd Packets", 1) + features.get("Total Backward Packets", 0))
+        )
+        record = {
+            "source_ip": flow_dict.get("source_ip") or flow_dict.get("src_ip") or "Unknown",
+            "destination_ip": flow_dict.get("destination_ip") or flow_dict.get("dst_ip") or "Unknown",
+            "source_port": int(flow_dict.get("source_port") or flow_dict.get("src_port") or 0),
+            "destination_port": int(flow_dict.get("destination_port") or flow_dict.get("dst_port") or features.get("Destination Port", 0)),
+            "protocol": flow_dict.get("protocol") or flow_dict.get("proto") or "TCP",
+            "start_time": float(flow_dict.get("start_time") or time.time()),
+            "end_time": float(flow_dict.get("end_time") or time.time()),
+            "packets": max(1, pkts),
+            "features": features,
+            "user_id": user_id,  # None = captured by the sniffer (visible to all)
+        }
+        with self._lock:
+            self._packet_count += record["packets"]
+            self._flow_count += 1
+            self._emitted_flows.append(record)
+            if len(self._emitted_flows) > 500:
+                self._emitted_flows = self._emitted_flows[-500:]
+        return record
+
+    def get_recent_flows_df(
+        self,
+        limit: int = 50,
+        user_id: Optional[int] = None,
+        admin_all: bool = False,
+    ) -> pd.DataFrame:
+        """Returns recent emitted flows with all 78 CICIDS features.
+
+        When ``user_id`` is supplied and ``admin_all`` is False, only flows
+        belonging to that user (or sniffer-captured flows with no user tag)
+        are returned.
         """
         with self._lock:
-            recent = self._emitted_flows[-limit:]
+            recent = list(self._emitted_flows)
 
+        if user_id is not None and not admin_all:
+            recent = [
+                r for r in recent
+                if r.get("user_id") is None or r.get("user_id") == user_id
+            ]
+
+        recent = recent[-limit:]
         if not recent:
             return pd.DataFrame()
 
         rows = []
         for r in recent:
             row_dict = r["features"].copy()
-            # Attach session metadata for auditability
             row_dict["Source IP"] = r["source_ip"]
             row_dict["Destination IP"] = r["destination_ip"]
             row_dict["Protocol"] = r["protocol"]
             rows.append(row_dict)
 
-        df = pd.DataFrame(rows)
-        return df
+        return pd.DataFrame(rows)
 
     # --------------------------------------------------------------------------
     # STREAM SYNTHESIZER FOR TESTS & EXPERIMENTAL LABS

@@ -9,16 +9,8 @@ def _detect_default_api_url() -> str:
     env_val = os.environ.get("NETGUARD_API_URL")
     if env_val:
         return env_val.rstrip("/")
-    try:
-        import socket
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(0.3)
-        res = sock.connect_ex(("127.0.0.1", 8000))
-        sock.close()
-        if res == 0:
-            return LOCAL_API_URL
-    except Exception:
-        pass
+    # Always default to the deployed Render cloud backend.
+    # Local backend is only used when explicitly set via environment variable.
     return CLOUD_RENDER_API_URL
 
 
@@ -136,9 +128,9 @@ def export_forensic_package(incident_data: dict, flows: list = None, investigato
 # ACTIVE IPS & FIREWALL ENFORCEMENT CLIENT HELPERS
 # ==============================================================================
 
-def get_ips_status(base_url: str = None, include_inactive: bool = False):
+def get_ips_status(base_url: str = None, include_inactive: bool = False, token: str = None, api_key: str = None):
     url = (base_url or API_BASE_URL).rstrip("/") + "/ips/status"
-    response = requests.get(url, params={"include_inactive": include_inactive}, timeout=15)
+    response = requests.get(url, params={"include_inactive": include_inactive}, headers=_auth_headers(token, api_key), timeout=15)
     response.raise_for_status()
     return response.json()
 
@@ -152,6 +144,8 @@ def ips_block_ip(
     ttl_seconds: int = 1800,
     blocked_by: str = "SOC_DASHBOARD",
     base_url: str = None,
+    token: str = None,
+    api_key: str = None,
 ):
     url = (base_url or API_BASE_URL).rstrip("/") + "/ips/block"
     payload = {
@@ -163,21 +157,21 @@ def ips_block_ip(
         "ttl_seconds": ttl_seconds,
         "blocked_by": blocked_by,
     }
-    response = requests.post(url, json=payload, timeout=15)
+    response = requests.post(url, json=payload, headers=_auth_headers(token, api_key), timeout=15)
     response.raise_for_status()
     return response.json()
 
 
-def ips_unblock_ip(ip_address: str, actor: str = "SOC_DASHBOARD", base_url: str = None):
+def ips_unblock_ip(ip_address: str, actor: str = "SOC_DASHBOARD", base_url: str = None, token: str = None, api_key: str = None):
     url = (base_url or API_BASE_URL).rstrip("/") + "/ips/unblock"
-    response = requests.post(url, json={"ip_address": ip_address, "actor": actor}, timeout=15)
+    response = requests.post(url, json={"ip_address": ip_address, "actor": actor}, headers=_auth_headers(token, api_key), timeout=15)
     response.raise_for_status()
     return response.json()
 
 
-def ips_set_mode(mode: str, actor: str = "SOC_DASHBOARD", base_url: str = None):
+def ips_set_mode(mode: str, actor: str = "SOC_DASHBOARD", base_url: str = None, token: str = None, api_key: str = None):
     url = (base_url or API_BASE_URL).rstrip("/") + "/ips/mode"
-    response = requests.post(url, json={"mode": mode, "actor": actor}, timeout=15)
+    response = requests.post(url, json={"mode": mode, "actor": actor}, headers=_auth_headers(token, api_key), timeout=15)
     response.raise_for_status()
     return response.json()
 
@@ -206,6 +200,160 @@ def ips_probe_blocked_ip(ip_address: str, base_url: str = None):
             "via": "asgi_probe",
         }
     return {"status_code": response.status_code, "body": body}
+
+
+# ==============================================================================
+# PHASE 2 & 3: LIVE MONITOR, REAL-TIME DETECTION, THREAT MAP & WAR-ROOM CLIENTS
+# ==============================================================================
+
+def _auth_headers(token: str = None, api_key: str = None) -> dict:
+    headers = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if api_key:
+        headers["X-API-Key"] = api_key
+    return headers
+
+
+def monitor_interfaces(token: str = None, api_key: str = None, base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/monitor/interfaces"
+    r = requests.get(url, headers=_auth_headers(token, api_key), timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def monitor_authorize(interface: str, token: str = None, api_key: str = None, base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/monitor/authorize"
+    r = requests.post(url, json={"interface": interface}, headers=_auth_headers(token, api_key), timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def monitor_start(interface: str, token: str = None, api_key: str = None, base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/monitor/start"
+    r = requests.post(url, json={"interface": interface}, headers=_auth_headers(token, api_key), timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def monitor_stop(token: str = None, api_key: str = None, base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/monitor/stop"
+    r = requests.post(url, headers=_auth_headers(token, api_key), timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def monitor_status(token: str = None, api_key: str = None, base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/monitor/status"
+    r = requests.get(url, headers=_auth_headers(token, api_key), timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def monitor_recent_flows(limit: int = 25, token: str = None, api_key: str = None, base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/monitor/flows/recent"
+    r = requests.get(url, params={"limit": limit}, headers=_auth_headers(token, api_key), timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def monitor_simulate_stream(payload: dict, token: str = None, api_key: str = None, base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/monitor/simulate-packet-stream"
+    r = requests.post(url, json=payload, headers=_auth_headers(token, api_key), timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def monitor_reset_session(token: str = None, api_key: str = None, base_url: str = None):
+    """Resets live monitor + detection state (per-user session boundary)."""
+    url = (base_url or API_BASE_URL).rstrip("/") + "/monitor/reset-session"
+    r = requests.post(url, headers=_auth_headers(token, api_key), timeout=15)
+    r.raise_for_status()
+    return r.json()
+
+
+def detection_stats(base_url: str = None, token: str = None, api_key: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/detection/stats"
+    r = requests.get(url, headers=_auth_headers(token, api_key), timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def detection_latest(limit: int = 30, base_url: str = None, token: str = None, api_key: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/detection/latest"
+    r = requests.get(url, params={"limit": limit}, headers=_auth_headers(token, api_key), timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def detection_start(interface: str = None, base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/detection/start"
+    params = {"interface": interface} if interface else {}
+    r = requests.post(url, params=params, timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def detection_stop(base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/detection/stop"
+    r = requests.post(url, timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def detection_simulate_event(payload: dict, base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/detection/simulate-event"
+    r = requests.post(url, json=payload, timeout=15)
+    r.raise_for_status()
+    return r.json()
+
+
+def detection_replay_pcap(file_bytes: bytes = None, filename: str = "capture.pcap", base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/detection/replay-pcap"
+    if file_bytes:
+        r = requests.post(url, files={"file": (filename, file_bytes, "application/vnd.tcpdump.pcap")}, timeout=60)
+    else:
+        r = requests.post(url, timeout=60)
+    r.raise_for_status()
+    return r.json()
+
+
+def http_telemetry_status(base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/detection/http-telemetry/status"
+    r = requests.get(url, timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def http_telemetry_toggle(enabled: bool, base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/detection/http-telemetry/toggle"
+    r = requests.post(url, json={"enabled": enabled}, timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def threat_map_telemetry(limit_arcs: int = 40, limit_events: int = 50, severity: str = None, base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/threat-map/telemetry"
+    params = {"limit_arcs": limit_arcs, "limit_events": limit_events}
+    if severity and severity != "All":
+        params["severity"] = severity
+    r = requests.get(url, params=params, timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def threat_map_pulse(count: int = 4, base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/threat-map/pulse"
+    r = requests.post(url, json={"count": count}, timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def simulator_launch(payload: dict, base_url: str = None):
+    url = (base_url or API_BASE_URL).rstrip("/") + "/simulator/launch"
+    r = requests.post(url, json=payload, timeout=30)
+    r.raise_for_status()
+    return r.json()
 
 
 
