@@ -4,11 +4,11 @@
 > Built for the **Major Project** (Bachelor of Engineering — Computer Science) by **Aditya Raikar**.
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-netguardai.duckdns.org-0284c7?style=for-the-badge&logo=googlechrome&logoColor=white)](https://netguardai.duckdns.org/)
-[![Tests](https://img.shields.io/badge/Tests-96%20Passed-brightgreen?style=for-the-badge&logo=pytest)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-102%20Passed-brightgreen?style=for-the-badge&logo=pytest)](tests/)
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.13-blue?style=for-the-badge&logo=python)](requirements.txt)
 [![PyTorch](https://img.shields.io/badge/PyTorch-Zero--Day%20Autoencoder-EE4C2C?style=for-the-badge&logo=pytorch)](src/zero_day_engine.py)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688?style=for-the-badge&logo=fastapi)](frontend/app.py)
-[![Streamlit](https://img.shields.io/badge/Consoles-20%20Pages-FF4B4B?style=for-the-badge&logo=streamlit)](frontend/dashboard.py)
+[![Streamlit](https://img.shields.io/badge/Consoles-21%20Pages-FF4B4B?style=for-the-badge&logo=streamlit)](frontend/dashboard.py)
 
 ---
 
@@ -17,24 +17,23 @@
 1. [Project Overview](#-project-overview)
 2. [Key Architectural Innovations](#-key-architectural-innovations)
 3. [True IPS & Active Attack Blocking (SOAR Engine)](#-true-ips--active-attack-blocking-soar-engine)
-4. [The 20 Sidebar SOC Navigation Consoles](#-the-20-sidebar-soc-navigation-consoles)
+4. [The 21 Sidebar SOC Navigation Consoles](#-the-21-sidebar-soc-navigation-consoles)
 5. [System Architecture](#-system-architecture)
 6. [Hybrid Cloud Deployment Architecture (AWS EC2 + Render + DuckDNS)](#-hybrid-cloud-deployment-architecture-aws-ec2--render--duckdns)
 7. [Project Structure](#-project-structure)
-8. [Dual-Mode Live Traffic Ingestion & Flow Engine](#-dual-mode-live-traffic-ingestion--flow-engine)
+8. [Live Traffic Ingestion, Remote Sensor & Flow Engine](#-live-traffic-ingestion-remote-sensor--flow-engine)
 9. [Unsupervised PyTorch Autoencoder (Zero-Day Engine)](#-unsupervised-pytorch-autoencoder-zero-day-engine)
 10. [3D Global Threat Intelligence & Holographic Radar](#-3d-global-threat-intelligence--holographic-radar)
 11. [Autonomous Agentic AI & SOC Multi-Agent Swarm](#-autonomous-agentic-ai--soc-multi-agent-swarm)
-12. [Enterprise Auth, Multi-Tenancy & History Persistence](#-enterprise-auth-multi-tenancy--history-persistence)
-13. [Publication-Grade Documentation PDFs](#-publication-grade-documentation-pdfs)
-14. [Machine Learning Pipeline & Benchmarks](#-machine-learning-pipeline--benchmarks)
-15. [API Endpoints Reference](#-api-endpoints-reference)
-16. [Installation & Setup](#-installation--setup)
-17. [Running the Application](#-running-the-application)
-18. [Automated Test Suite (96 Tests)](#-automated-test-suite-96-tests)
-19. [Security, Privacy & Standards Compliance](#-security-privacy--standards-compliance)
-20. [Technologies Used](#-technologies-used)
-21. [Author & Acknowledgments](#-author--acknowledgments)
+12. [Master Documentation PDF](#-master-documentation-pdf)
+13. [Machine Learning Pipeline & Benchmarks](#-machine-learning-pipeline--benchmarks)
+14. [API Endpoints Reference](#-api-endpoints-reference)
+15. [Installation & Setup](#-installation--setup)
+16. [Running the Application](#-running-the-application)
+17. [Automated Test Suite (102 Tests)](#-automated-test-suite-102-tests)
+18. [Security, Privacy & Standards Compliance](#-security-privacy--standards-compliance)
+19. [Technologies Used](#-technologies-used)
+20. [Author & Acknowledgments](#-author--acknowledgments)
 
 ---
 
@@ -52,7 +51,7 @@ NetGuard AI achieves **99.9% accuracy** and sub-2ms inference latency. Beyond pa
 3. **3D Global Threat Intelligence Map**: WebGL Three.js interactive planetary cyber defense radar rendering real-time ballistic missile trajectories from international threat nodes to local SOC Defense HQ.
 4. **Autonomous ReAct SOC Copilot**: Tier-2 reasoning loop powered by Groq ultra-fast LLMs (`openai/gpt-oss-120b` / `llama-3.3-70b-versatile`), completing full multi-tool investigations in under 7 seconds (6.6x faster than cloud LLMs).
 5. **Interactive Red vs Blue Cyber War-Room**: 1-click offensive attack emulation (SYN Flood, Mirai, Cobalt Strike C2) against real-time Blue Team autonomous defense and host quarantine.
-6. **20 Dedicated SOC Navigation Consoles**: Full-featured dark cyber dashboard deployed live at [https://netguardai.duckdns.org/](https://netguardai.duckdns.org/).
+6. **21 Dedicated SOC Navigation Consoles**: Full-featured dark cyber dashboard with 2-second live auto-refreshing telemetry (`@st.fragment(run_every=2)`), deployed at [https://netguardai.duckdns.org/](https://netguardai.duckdns.org/).
 
 ---
 
@@ -60,12 +59,12 @@ NetGuard AI achieves **99.9% accuracy** and sub-2ms inference latency. Beyond pa
 
 | Innovation | Implementation | Technical Advantage |
 |---|---|---|
-| **True IPS Attack Blocking** | `src/soar_engine.py` & `src/attack_simulator.py` | Multi-perimeter packet drop across Windows Firewall, Linux `iptables`, and Suricata IPS with live host quarantine. |
-| **Zero-Day Autoencoder** | `src/zero_day_engine.py` ($78 \to 12 \to 78$) | Unsupervised detection of novel zero-day exploits with pure-NumPy matrix fallback (<0.2ms latency). |
+| **True IPS Attack Blocking** | `src/firewall_enforcer.py` & `src/soar_engine.py` | Sub-ms FastAPI edge `HTTP 403`, SQLite WAL blocklist with TTL, anti-lockout guardrails, and Windows Firewall / Linux `iptables` containment. |
+| **Zero-Day Autoencoder** | `src/zero_day_engine.py` ($78 \to 12 \to 78$) | Unsupervised detection of novel zero-day exploits with pure-NumPy matrix fallback (<0.2ms latency) and scaled risk fusion (`0.88–0.99`) triggering Active IPS. |
 | **Dual-Engine Fusion** | `ZeroDayEngine.dual_engine_fusion()` | Fuses Supervised Random Forest ($P_{\text{Attack}}$) with Unsupervised Autoencoder ($MSE$) to defeat stealth evasions. |
 | **3D WebGL Threat Map** | `src/threat_map_engine.py` & Three.js | Real-time geodesic quadratic Bezier missile arcs connecting global city coordinates with HUD telemetry. |
 | **Autonomous ReAct Agent** | `src/agents/soc_agent.py` (Groq API) | Autonomous multi-tool reasoning (`Thought -> Action -> Observation`) delivering audit-ready dossiers in ~5 seconds. |
-| **Dual Ingestion Sensor** | `src/live_monitor.py` | Real-time physical NIC packet sniffer (Scapy) + 78-feature synthetic flow burst injector. |
+| **Multi-Path Live Ingestion** | `src/live_monitor.py`, `sensor_agent.py`, `src/http_telemetry.py` | Physical Wi-Fi/Ethernet IPv4 Scapy sniffer (1s flow reaper, Npcap/L3 diagnostics), remote `X-API-Key` sensor streaming, Npcap-free HTTP burst middleware, and live PCAP replay. |
 | **Explainable AI (XAI)** | `src/xai_engine.py` | TreeSHAP mathematical feature attribution + per-feature residual attribution $e_j = (x_j - \hat{x}_j)^2$. |
 | **Forensic Packaging** | `src/forensic_packager.py` | ISO/IEC 27037 SHA-256 sealed ZIP archives with `.ps1` and `.sh` containment playbooks. |
 
@@ -126,32 +125,33 @@ Action: Block              Priority: Line 1         Active Session Drop
 
 ---
 
-## 🖥️ The 20 Sidebar SOC Navigation Consoles
+## 🖥️ The 21 Sidebar SOC Navigation Consoles
 
-The Streamlit web application (`frontend/dashboard.py`) contains **20 dedicated security consoles** accessible from the sidebar:
+The Streamlit web application (`frontend/dashboard.py`) contains **21 dedicated security consoles** accessible from the sidebar:
 
 | # | Console | Core Capability | Demonstration Highlight |
 |---|---|---|---|
-| **1** | **🏠 Overview** | Executive SOC command center | KPI cards, sub-2ms latency check, system status |
-| **2** | **🌐 Live Traffic** | Dual-mode Scapy sniffer & synthetic burst | Hardware adapter sniffing vs 1-click synthetic flow burst |
-| **3** | **📊 Traffic Analytics** | Exploratory data analysis (EDA) | Flow duration histograms, abnormal port clustering |
-| **4** | **🚨 Threat Detection** | ML intrusion classifier & incident triage | Risk score grading (0–100), 1-click SOAR firewall isolation |
-| **5** | **🌍 Global Threat Map** | 3D Three.js WebGL holographic radar | Ballistic cyber missile arcs, glowing origin pins, HUD intel |
-| **6** | **🧬 Zero-Day Deep Engine** | Unsupervised PyTorch Autoencoder ($78 \to 12 \to 78$) | Reconstruction residual gauge spike, top-5 XAI attribution |
-| **7** | **⚔️ Red vs Blue War-Room** | Active adversarial warfare simulator | Offensive attack emulation vs Blue Team host quarantine |
-| **8** | **🛡️ MITRE ATT&CK Matrix** | 14-tactic Enterprise kill chain navigator | Illuminated attack heatmaps, CVE technique dialogs |
-| **9** | **⚡ Agentic SOC Copilot** | Autonomous Groq ReAct Tier-2 investigator | Autonomous 5-second multi-tool investigation and dossier |
-| **10** | **🕸️ Network Topology** | 3D WebGL neural spatial asset visualizer | Fibonacci sphere graph showing compromised nodes in red |
-| **11** | **🤖 ML Insights** | Model introspection & confusion matrix | Gini feature importance rankings, ROC-AUC curves |
-| **12** | **🎯 Adversarial Red-Team** | FGSM / noise evasion robustness tester | Perturbation slider ($\epsilon = 0.40$) certifying $>96\%$ accuracy |
-| **13** | **🧠 SOC AI Assistant** | RAG conversational cybersecurity chatbot | Grounded mitigation queries with ready-to-run commands |
-| **14** | **📁 Dataset Analysis** | CICIDS-2017 & NSL-KDD benchmark explorer | Class imbalance breakdown, memory footprint, raw flows |
-| **15** | **📈 Data Visualization** | Multi-attribute scatter, violin & correlation | Lasso-select anomalous outlier clusters |
-| **16** | **📜 Prediction History** | Searchable audit trail with CSV export | Filter by date/time, IP, and export compliance logs |
-| **17** | **📋 User Alert History** | Multi-tenant persistent incident tracker | Persistent triage states (Triage $\to$ Investigating $\to$ Closed) |
-| **18** | **🕓 Incident Timeline** | Forensic sequence of events | Milestone progression with sub-second Time-to-Containment |
-| **19** | **⚙️ System Status** | Hardware diagnostics & subsystem health | CPU/RAM gauges and 5 subsystem readiness badges |
-| **20** | **🛠️ Settings & ℹ️ About** | Console configuration & API latency check | Local/cloud API toggle, 2–4ms ping latency tester |
+| **1** | **🏠 Overview** | Executive SOC command center | KPI cards, backend health telemetry, quick launch CTAs |
+| **2** | **🌐 Live Traffic** | Dual-mode live sniffer & offline upload | Hardware Wi-Fi/Ethernet sniffing (Npcap/libpcap), Live HTTP telemetry toggle, 1-click Live PCAP Replay, CSV/PCAP batch analysis |
+| **3** | **📊 Traffic Analytics** | Exploratory data analysis (EDA) | Flow duration histograms, abnormal port clustering, protocol breakdown |
+| **4** | **🚨 Threat Detection** | 4-tab live & batch triage workstation | 2-second auto-refreshing live stream with Active IPS `LOCKED / BLOCKED` badges, XAI/SOAR investigation dialog, SHA-256 case export |
+| **5** | **🌍 Global Threat Map** | 3D Three.js WebGL holographic radar | Renders `[LIVE]` detections from `RealTimeDetector` plus pulse bursts as ballistic missile arcs |
+| **6** | **🧬 Zero-Day Deep Engine** | Unsupervised PyTorch Autoencoder ($78 \to 12 \to 78$) | Reconstruction residual gauge spike ($\tau = 0.2618$), top-5 XAI attribution, Dual-Engine Fusion |
+| **7** | **⚔️ Red vs Blue War-Room** | Active warfare simulator & IPS registry | Launches live attacks into `RealTimeDetector`, switches `app_only` vs `os_enforce`, runs `/ips/probe` HTTP 403 verification |
+| **8** | **🛡️ MITRE ATT&CK Matrix** | 14-tactic Enterprise kill chain navigator | Illuminated attack heatmaps, technique intel, `iptables`/Snort remediation rules |
+| **9** | **⚡ Agentic SOC Copilot** | Autonomous Groq ReAct Tier-2 investigator | 5-second multi-tool investigation, PSI Drift Hunter, and 4-agent STIX 2.1 swarm |
+| **10** | **🕸️ Network Topology** | 3D WebGL neural spatial asset visualizer | Automatically builds live topology from `/detection/latest` (or uploaded CSV/PCAP), highlighting compromised nodes in red |
+| **11** | **🤖 ML Insights** | Model introspection & confusion matrix | Gini feature importance rankings, ROC-AUC curves, embedded adversarial tab |
+| **12** | **🎯 Adversarial Red-Team** | FGSM / noise evasion robustness tester | Perturbation slider ($\epsilon = 0.40$) certifying robustness against evasion vectors |
+| **13** | **🧠 SOC AI Assistant** | RAG conversational cybersecurity chatbot | Grounded mitigation queries backed by TF-IDF vector store & multi-LLM failover |
+| **14** | **📁 Dataset Analysis** | CICIDS-2017 & NSL-KDD benchmark explorer | Class imbalance breakdown, memory footprint, schema diagnostics |
+| **15** | **📈 Data Visualization Explorer** | Multi-attribute scatter, violin & correlation | Interactive feature cluster explorer for outlier inspection |
+| **16** | **📜 Prediction History** | Searchable audit trail with report export | Side-by-side Run Comparison and dark-themed HTML/CSV incident export |
+| **17** | **📋 User Alert History** | Multi-tenant SQLite ledger & sensor keys | Tenant-isolated triage (`Acknowledge`/`Delete`), `X-API-Key` + `sensor_agent.py` command generator, SMTP notification stats |
+| **18** | **🕓 Incident Timeline** | Forensic sequence of events | Timestamped SOC audit log across logins, scans, War-Room, and blocks |
+| **19** | **⚙️ System Status** | Hardware diagnostics & subsystem health | Live backend health, loaded models, RAG chunk count, subsystem readiness |
+| **20** | **🛠️ Settings** | Console connection & lock controls | Dynamic FastAPI URL override (`127.0.0.1:8000` / AWS), latency ping, auth lock |
+| **21** | **ℹ️ About** | Project metadata & compliance overview | Academic project details, architecture summary, and security disclaimer |
 
 ---
 
@@ -160,7 +160,7 @@ The Streamlit web application (`frontend/dashboard.py`) contains **20 dedicated 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────────────────┐
 │                    STREAMLIT SOC DASHBOARD (frontend/dashboard.py)                       │
-│  20 Sidebar Consoles · 3D WebGL Threat Map · Red vs Blue Arena · Zero-Day Deep Engine   │
+│  21 Sidebar Consoles · 3D WebGL Threat Map · Red vs Blue Arena · Zero-Day Deep Engine   │
 │  Overview · Live Traffic · Threat Detection · ⚡ Agentic Copilot · MITRE ATT&CK Matrix   │
 └────────────────────────────────────────────┬────────────────────────────────────────────┘
                                              │ HTTP REST / WebSocket (Port 8000)
@@ -206,7 +206,7 @@ NetGuard AI is deployed in a production-ready **Decoupled Hybrid Cloud Architect
                     ┌───────────────────────────────────────────┐
                     │        RENDER CLOUD WEB SERVICE           │
                     │     Streamlit SOC Presentation Tier       │
-                    │   • 20 Sidebar Consoles · Three.js 3D     │
+                    │   • 21 Sidebar Consoles · Three.js 3D     │
                     │   • Dynamic Session Routing & Caching     │
                     └─────────────────────┬─────────────────────┘
                                           │
@@ -232,7 +232,7 @@ NetGuard AI is deployed in a production-ready **Decoupled Hybrid Cloud Architect
 ### 2. Frontend SOC Console — Render (Presentation Tier)
 - **Host Infrastructure**: Render Cloud Application Platform.
 - **Service Stack**: Streamlit reactive web framework with Three.js WebGL spatial engines.
-- **Core Responsibilities**: Delivers the 20 sidebar security consoles, live charts, 3D holographic threat globe, and mobile-responsive UI to SOC analysts.
+- **Core Responsibilities**: Delivers the 21 sidebar security consoles, live charts, 3D holographic threat globe, and mobile-responsive UI to SOC analysts.
 
 ### 3. Dynamic Domain & SSL Encryption — DuckDNS
 - **Custom Domain**: `https://netguardai.duckdns.org/`
@@ -276,8 +276,9 @@ Network Anamoly Detection/
 │   ├── attack_simulator.py               # ⚔️ Red vs Blue Adversarial War-Room Engine
 │   ├── soar_engine.py                    # 🛡️ Multi-platform firewall containment generator
 │   ├── firewall_enforcer.py              # 🔥 Multi-layer Active IPS & OS Firewall Enforcer
-│   ├── live_monitor.py                   # 📡 Scapy packet sniffer & flow assembler
-│   ├── realtime_detector.py              # ⚡ Real-time continuous flow detector
+│   ├── live_monitor.py                   # 📡 Scapy IPv4 sniffer, 1s flow reaper & 78-feature builder
+│   ├── http_telemetry.py                 # 🌐 Npcap-free live HTTP burst & probe detector middleware
+│   ├── realtime_detector.py              # ⚡ Real-time flow detector (RF + Zero-Day + Active IPS + Map)
 │   ├── notification_engine.py            # 🔔 Multi-channel webhook & email dispatcher
 │   ├── auth.py                           # 🔑 Bcrypt password hashing & JWT management
 │   ├── database.py                       # 🗄️ SQLite WAL multi-tenant persistence layer
@@ -301,33 +302,51 @@ Network Anamoly Detection/
 │   ├── zero_day_scaler.pkl               # Robust feature scaler for 78 dimensions
 │   └── zero_day_meta.json                # Calibration metadata & threshold (τ = 0.2618)
 │
-├── tests/                                # Comprehensive Automated Test Suite (96 Tests)
-│   ├── test_active_ips.py                # 🛡️ Multi-Layer Active IPS & Edge Blocking Tests (7 tests)
+├── tests/                                # Comprehensive Automated Test Suite (102 Tests)
+│   ├── test_active_ips.py                # 🛡️ Multi-Layer Active IPS & Edge Blocking Tests (8 tests)
 │   ├── test_zero_day_engine.py           # 🧬 PyTorch Autoencoder & Zero-Day Detection Tests (7 tests)
-│   ├── test_attack_simulator.py          # ⚔️ Red vs Blue War-Room Simulation Tests (8 tests)
-│   ├── test_threat_map.py                # 🌍 3D Global Threat Intelligence Tests (13 tests)
-│   ├── test_auth_phase1.py               # 🔐 Auth, Bcrypt, JWT & SQLite Tenancy Tests
-│   ├── test_live_monitor_phase2.py       # 📡 Scapy Sniffer & Flow Assembly Tests
-│   ├── test_realtime_detection_phase3.py # ⚡ Continuous Streaming Detection Tests
-│   ├── test_notifications_phase4.py      # 🔔 Webhook & Email Notification Engine Tests
-│   ├── test_validation_phase5.py         # ⏱️ Latency & Throughput Benchmark Tests
-│   ├── test_soc_agent.py                 # 🤖 Multi-LLM ReAct & Swarm Agent Tests
-│   ├── test_adversarial_forensics.py     # 🎯 Adversarial Evasion & Forensic Packaging Tests
-│   ├── test_all_7_features.py            # Integration tests across all advanced features
-│   ├── test_pcap_mitre.py                # PCAP binary extraction & MITRE mapping tests
-│   ├── test_prediction_engine.py         # Dual Random Forest model inference tests
-│   ├── test_real_predictions.py          # Real-world benchmark dataset flow evaluations
-│   └── test_csv_compression.py           # Data compression & memory optimization tests
-│
+│   ├── test_attack_simulator.py          # ⚔️ Red vs Blue War-Room Simulation Tests (6 tests)
+│   ├── test_threat_map.py                # 🌍 3D Global Threat Intelligence Tests (10 tests)
+│   ├── test_auth_phase1.py               # 🔐 Auth, Bcrypt, JWT & SQLite Tenancy Tests (6 tests)
+│   ├── test_live_monitor_phase2.py       # 📡 Scapy Sniffer & Flow Assembly Tests (7 tests)
+│   ├── test_realtime_detection_phase3.py # ⚡ Continuous Streaming Detection Tests (5 tests)
+│   ├── test_realtime_live_pipeline.py    # 🛰️ Live Pipeline, Ingest-Flow, PCAP Replay & HTTP Telemetry Tests (5 tests)
+│   ├── test_notifications_phase4.py      # 🔔 Webhook & Email Notification Engine Tests (7 tests)
+│   ├── test_validation_phase5.py         # ⏱️ Latency & Throughput Benchmark Tests (5 tests)
+│   ├── test_soc_agent.py                 # 🤖 Multi-LLM ReAct & Swarm Agent Tests (9 tests)
+│   ├── test_adversarial_forensics.py     # 🎯 Adversarial Evasion & Forensic Packaging Tests (6 tests)
+│   ├── test_all_7_features.py            # Integration tests across all flagship features (8 tests)
+│   ├── test_pcap_mitre.py                # PCAP binary extraction & MITRE mapping tests (6 tests)
+│   ├── test_prediction_engine.py         # Dual Random Forest CLI verification script
+│   ├── test_real_predictions.py          # Real-world benchmark dataset flow evaluations (2 tests)
+│   └── test_csv_compression.py           # Data compression & memory optimization tests (5 tests)
+
 ├── docs/screenshots/                     # Directory for live deployed application screenshots
-├── generate_system_docs_pdf.py           # 📄 Master System Architecture PDF Generator
-├── generate_user_manual_pdf.py           # 📄 20-Feature Sidebar User Manual PDF Generator
-├── NetGuard_AI_Comprehensive_Documentation.pdf # 📄 11-page master architecture specification
-├── NetGuard_AI_Sidebar_Feature_User_Manual.pdf # 📄 13-page dedicated feature operations handbook
+├── sensor_agent.py                       # 🛰️ Standalone Remote/LAN Flow Sensor (--iface / --replay / --demo)
+├── generate_final_docs.py                # 📄 Master Documentation PDF Generator (17-page)
+├── NetGuard_AI_Master_Documentation.pdf  # 📄 Master Documentation — Architecture, AWS, APK, API (17 pages)
 ├── run_soc.bat                           # 🚀 1-Click Windows Unified Launcher
 ├── requirements.txt                      # Complete pinned dependencies
-└── README.md                             # System Documentation (This file)
+└── README.MD                             # System Documentation (This file)
 ```
+
+---
+
+## 📡 Live Traffic Ingestion, Remote Sensor & Flow Engine
+
+NetGuard AI ingests real and replayed network telemetry through five complementary paths so detection works locally, across LAN machines, and on AWS EC2 cloud hosts:
+
+1. **Physical Wi-Fi / Ethernet NIC Sniffing (`src/live_monitor.py`)**:
+   - Inspects **IPv4** TCP/UDP/ICMP packets touching your authorized host adapter via **Scapy + Npcap** (Windows, WinPcap API-compatible mode) or **libpcap** (Linux).
+   - Groups packets into bidirectional 5-tuple flows with a **1-second background reaper thread** that flushes idle flows even while `sniff()` blocks, and surfaces honest driver diagnostics (`capture_backend`, `capture_error`, Windows L3 fallback).
+2. **Remote Sensor Agent (`sensor_agent.py`)**:
+   - Lightweight daemon you can run on any laptop/server to sniff Wi-Fi/Ethernet (`--iface "Wi-Fi"`) or replay a PCAP (`--replay file.pcap`) and stream 78-feature flows securely to `POST /detection/ingest-flow` using your tenant **`X-API-Key`** from **User Alert History**.
+3. **Npcap-Free Live HTTP Telemetry (`src/http_telemetry.py`)**:
+   - Sliding-window FastAPI middleware monitoring live HTTP request rates and suspicious probe paths (`/wp-login.php`, `/.env`, etc.) hitting port `8000`, synthesizing 78-feature CICIDS flows without requiring raw packet drivers.
+4. **Offline Capture Upload & Live PCAP Replay (`/analyze/pcap`, `/detection/replay-pcap`)**:
+   - Upload Wireshark `.pcap`/`.pcapng` or compressed `.csv`/`.csv.gz`/`.zip` files for batch triage, or replay sample `.pcap` packets live through `RealTimeDetector` (updating Live Stream, Threat Map arcs, and Active IPS).
+5. **War-Room & Stream Simulators (`src/attack_simulator.py`)**:
+   - Injects deterministic realistic attack campaigns directly through `RealTimeDetector` for live testing and academic demonstrations.
 
 ---
 
@@ -382,29 +401,22 @@ NetGuard AI features an autonomous Tier-2 SOC Agentic framework (`src/agents/`):
 
 ---
 
-## 📄 Publication-Grade Documentation PDFs
+## 📄 Master Documentation PDF
 
-NetGuard AI provides two publication-grade, vector-typeset PDF documents generated with ReportLab:
+NetGuard AI includes a ReportLab-compiled **17-page master technical reference**:
 
-### 1. Master System Architecture & Technical Specifications
-👉 **[`NetGuard_AI_Comprehensive_Documentation.pdf`](NetGuard_AI_Comprehensive_Documentation.pdf)** (11 Pages)
-- Complete mathematical formulations (Flow extraction, PSI equations, Autoencoder MSE, TreeSHAP).
-- Decoupled 5-tier system architecture diagrams.
-- Functional breakdown of all 21 core engine features.
-- Complete REST API specification schema.
-- College Major Project Viva Cheat Sheet with external examiner defense questions.
+👉 **[`NetGuard_AI_Master_Documentation.pdf`](NetGuard_AI_Master_Documentation.pdf)** (17 Pages)
+- Complete system architecture, hybrid cloud deployment, and AWS EC2 setup guide.
+- Machine learning pipeline benchmarks (CICIDS-2017: 99.89%, NSL-KDD: 99.91%, Zero-Day AE).
+- All 21 SOC sidebar consoles documented with key capabilities.
+- Full REST + WebSocket API reference (35+ endpoints).
+- Android APK build guide and GitHub Actions CI/CD details.
+- Per-user data isolation, multi-tenant security, and Active IPS configuration.
+- Recent updates: adaptive zero-day gating, WebSocket broadcast fix, session isolation.
 
-### 2. Dedicated Sidebar Feature Operations Manual
-👉 **[`NetGuard_AI_Sidebar_Feature_User_Manual.pdf`](NetGuard_AI_Sidebar_Feature_User_Manual.pdf)** (13 Pages)
-- Exhaustive feature-by-feature handbook covering all **20 sidebar consoles**.
-- Each feature broken down into: Objective, Under-the-Hood Architecture, Step-by-Step Operator Guide, and Viva Demonstration Script.
-- Special topic guide on **Active Attack Blocking & True IPS Quarantine**.
-- Automated image embedding engine for screenshots from `https://netguardai.duckdns.org/`.
-
-To regenerate the documentation PDFs at any time:
+To regenerate the PDF at any time:
 ```powershell
-python generate_system_docs_pdf.py
-python generate_user_manual_pdf.py
+python generate_final_docs.py
 ```
 
 ---
@@ -438,23 +450,35 @@ FastAPI Backend: `http://127.0.0.1:8000` · Interactive Docs: `http://127.0.0.1:
 | `POST` | `/predict/nsl-kdd` | Single-flow prediction on NSL-KDD schema |
 | `POST` | `/analyze/cicids` | Batch analyze uploaded CICIDS CSV file |
 | `POST` | `/analyze/pcap` | DPI extraction and analysis of PCAP/PCAPNG files |
-| `GET` | `/monitor/interfaces` | List available network capture interfaces |
-| `POST` | `/monitor/start` | Start live Scapy traffic sniffer |
-| `POST` | `/monitor/stop` | Stop live Scapy traffic sniffer |
+| `GET` | `/monitor/interfaces` | List available network capture interfaces & driver diagnostics |
+| `POST` | `/monitor/authorize` | Authorize & lock a Wi-Fi/Ethernet adapter for sniffing |
+| `POST` | `/monitor/start` / `/monitor/stop` | Start or stop live Scapy traffic sniffer |
+| `GET` | `/monitor/status` / `/monitor/flows/recent` | Live capture status, packet counters & recent 78-feature flows (user-scoped) |
+| `POST` | `/monitor/reset-session` | Reset live state for new user session — clears packets, flows, detection events (auth required) |
+| `POST` | `/detection/start` / `/detection/stop` | Start or stop continuous `RealTimeDetector` pipeline |
+| `GET` | `/detection/latest` / `/detection/stats` | Poll latest real-time flow verdicts & pipeline metrics (auth required, user-scoped) |
+| `POST` | `/detection/ingest-flow` | Stream 78-feature flows from remote `sensor_agent.py` (`X-API-Key` / JWT) |
+| `POST` | `/detection/replay-pcap` | Replay `.pcap` packets live through flow builder & `RealTimeDetector` |
+| `GET` / `POST` | `/detection/http-telemetry/status` / `toggle` | Inspect or toggle Npcap-free FastAPI HTTP burst telemetry |
+| `WS` | `/ws/live-stream` | Live WebSocket stream broadcasting sub-second detection events |
 | `GET` | `/detection/zero-day/status` | Check PyTorch Autoencoder engine status and threshold |
 | `POST` | `/detection/zero-day/score` | Compute reconstruction MSE and feature residuals |
 | `POST` | `/detection/zero-day/fuse` | Execute Dual-Engine Fusion (Random Forest + Autoencoder) |
-| `GET` | `/detection/threat-map/state` | Fetch 3D Threat Map nodes and ballistic missile arcs |
-| `POST` | `/detection/threat-map/pulse` | Inject live ballistic cyber missile stream |
-| `GET` | `/ips/status` | Active IPS mode, blocked hosts, allowlist & audit trail |
-| `POST` | `/ips/block` | Actively block attacker IP (`403` edge + persistent DB + OS option) |
-| `POST` | `/ips/unblock` | Release IP quarantine and remove firewall drop rules |
-| `POST` | `/ips/mode` | Switch enforcement mode (`app_only` vs `os_enforce`) |
+| `GET` | `/threat-map/telemetry` / `/detection/threat-map/state` | Fetch 3D Threat Map nodes and live + pulse geodesic missile arcs |
+| `POST` | `/threat-map/pulse` / `/detection/threat-map/pulse` | Inject live ballistic cyber missile stream |
+| `POST` | `/simulator/launch` | Launch Red vs Blue War-Room campaign into live detector |
+| `GET` | `/ips/status` | Active IPS mode, blocked hosts, allowlist & audit trail (auth required) |
+| `POST` | `/ips/block` | Actively block attacker IP — `403` edge + persistent DB + OS option (auth required) |
+| `POST` | `/ips/unblock` | Release IP quarantine and remove firewall drop rules (auth required) |
+| `POST` | `/ips/mode` | Switch enforcement mode `app_only` vs `os_enforce` (admin role required) |
 | `POST` | `/ips/probe` | Live ASGI edge verification proving `HTTP 403 Forbidden` rejection |
 | `POST` | `/agent/investigate` | ⚡ Autonomous ReAct investigation on threat alert |
 | `POST` | `/agent/hunt` | 🎯 Autonomous threat hunting & PSI concept drift |
 | `POST` | `/agent/swarm` | 🐝 Hierarchical Multi-Agent Swarm incident triage |
 | `POST` | `/chat` | RAG-grounded SOC cybersecurity AI assistant |
+| `POST` | `/adversarial/simulate` | Evasion resilience audit against Header Padding, Low-and-Slow, Chameleon |
+| `POST` | `/forensics/export-package` | Generate ISO/IEC 27037 SHA-256 sealed `.zip` forensic bundle |
+| `POST` | `/optimizer/compress` | Smart GZIP/downsampling optimizer for >25MB CICIDS CSV uploads |
 
 ---
 
@@ -513,43 +537,68 @@ python -m uvicorn frontend.app:app --host 127.0.0.1 --port 8000
 streamlit run frontend/dashboard.py --server.port 8501
 ```
 
+### Option C — Remote / Multi-Host Sensor Streaming (`sensor_agent.py`)
+Monitor another laptop, server, or workstation and stream 78-feature flows into your local or AWS EC2 backend:
+```powershell
+python sensor_agent.py --server https://YOUR_AWS_BACKEND --api-key ng_live_xxx --iface "Wi-Fi"
+# Or replay a Wireshark .pcap live without Npcap:
+python sensor_agent.py --server http://127.0.0.1:8000 --api-key ng_live_xxx --replay data/test/sample_capture.pcap
+```
+> **Windows Live Sniffing Prerequisite**: Install **[Npcap](https://npcap.com/)** with *Install Npcap in WinPcap API-compatible Mode* enabled. On Linux/AWS EC2, install `libpcap-dev` and run Uvicorn with `sudo` (or `CAP_NET_RAW`) for adapter sniffing and `os_enforce` firewall rules.
+
 Access the web interface at `http://localhost:8501` or your public deployment at `https://netguardai.duckdns.org/`.
 
 ---
 
-## 🧪 Automated Test Suite (96 Tests)
+## 🧪 Automated Test Suite (102 Tests)
 
-NetGuard AI includes an extensive **96-test automated test suite** covering all 16 test suites, algorithms, neural architectures, Active IPS enforcement, APIs, and cryptographic routines with a **100% pass rate**:
+NetGuard AI includes a **102-test automated suite** across 16 pytest test modules (plus the standalone `test_prediction_engine.py` verification script), validating Active IPS enforcement, live packet-to-flow pipelines, neural autoencoders, APIs, and digital forensics:
 
 ```powershell
 pytest -q
 ```
 *Console Output:*
 ```text
-........................................................................ [ 75%]
-........................                                                 [100%]
-96 passed in ~77s
+........................................................................ [ 70%]
+..............................                                           [100%]
+102 passed in ~85s
 ```
 
 ### Test Suite Breakdown:
 | Test Module | Coverage Area | Status |
 |---|---|---|
-| `test_active_ips.py` | Multi-layer Active IPS, `403` edge middleware, allowlist guardrails, TTL expiry, OS enforcer | ✅ 7 Passed |
+| `test_active_ips.py` | Multi-layer Active IPS, `403` edge middleware, allowlist guardrails, TTL expiry, OS enforcer | ✅ 8 Passed |
 | `test_zero_day_engine.py` | PyTorch Autoencoder, NumPy fallback, MSE calibration, Dual-Engine Fusion | ✅ 7 Passed |
-| `test_attack_simulator.py` | Red vs Blue War-Room, 10 attack profiles, Quarantined Host Registry | ✅ 8 Passed |
-| `test_threat_map.py` | 3D Threat Map coordinate calculations, Bezier arcs, missile stream | ✅ 13 Passed |
-| `test_auth_phase1.py` | Bcrypt hashing (12 rounds), JWT tokens, SQLite multi-tenant isolation | ✅ 7 Passed |
+| `test_attack_simulator.py` | Red vs Blue War-Room, attack profiles, live War-Room pipeline, Quarantined Host Registry | ✅ 6 Passed |
+| `test_threat_map.py` | 3D Threat Map coordinate calculations, Bezier arcs, missile stream | ✅ 10 Passed |
+| `test_auth_phase1.py` | Bcrypt hashing (12 rounds), JWT tokens, SQLite multi-tenant isolation | ✅ 6 Passed |
 | `test_live_monitor_phase2.py` | Scapy hardware sniffer, 5-tuple flow assembler, 78-feature vectorizer | ✅ 7 Passed |
 | `test_realtime_detection_phase3.py` | Continuous streaming detection, risk calibration, severity tiers | ✅ 5 Passed |
-| `test_notifications_phase4.py` | Multi-channel Webhook, Slack, Teams, Email, alert deduplication | ✅ 6 Passed |
+| `test_realtime_live_pipeline.py` | Monitor diagnostics, `/detection/ingest-flow`, `/replay-pcap`, HTTP telemetry, Threat Map alias | ✅ 5 Passed |
+| `test_notifications_phase4.py` | Multi-channel Webhook, Slack, Teams, Email, alert deduplication | ✅ 7 Passed |
 | `test_validation_phase5.py` | Sub-5ms inference latency, throughput stress testing, accuracy verification | ✅ 5 Passed |
-| `test_soc_agent.py` | Groq ReAct agent, tool execution loop, Multi-Agent Swarm, STIX 2.1 | ✅ 5 Passed |
+| `test_soc_agent.py` | Groq ReAct agent, tool execution loop, Multi-Agent Swarm, STIX 2.1 | ✅ 9 Passed |
 | `test_adversarial_forensics.py` | Red-team evasion vectors, ISO/IEC 27037 SHA-256 evidence packaging | ✅ 6 Passed |
-| `test_all_7_features.py` | Cross-system integration tests across all flagship features | ✅ 7 Passed |
-| `test_pcap_mitre.py` | Binary PCAP DPI extraction and MITRE ATT&CK tactic correlation | ✅ 4 Passed |
-| `test_prediction_engine.py` | Supervised Random Forest classifiers (CICIDS-2017 & NSL-KDD) | ✅ 3 Passed |
-| `test_real_predictions.py` | End-to-end model inference on real benchmark validation datasets | ✅ 3 Passed |
-| `test_csv_compression.py` | Large dataset CSV parsing, memory optimization, and schema mapping | ✅ 3 Passed |
+| `test_all_7_features.py` | Cross-system integration tests across all flagship features | ✅ 8 Passed |
+| `test_pcap_mitre.py` | Binary PCAP DPI extraction and MITRE ATT&CK tactic correlation | ✅ 6 Passed |
+| `test_real_predictions.py` | End-to-end model inference on real benchmark validation datasets | ✅ 2 Passed |
+| `test_csv_compression.py` | Large dataset CSV parsing, GZIP optimization, and downsampling | ✅ 5 Passed |
+
+---
+
+## 🔄 Recent Updates (Latest Commit: 39f582a)
+
+| Fix | Description |
+|---|---|
+| **Zero-Day False Positives** | Adaptive threshold gating — only escalates complete bidirectional flows that are extreme outliers vs rolling live-traffic baseline MSE. Eliminates 100% false attack rate on EC2 live capture. |
+| **WebSocket Broadcast** | Fixed events from worker threads now scheduled via `run_coroutine_threadsafe`. Live stream delivers events in real time. |
+| **Per-User Session Reset** | `POST /monitor/reset-session` clears all live state on login/logout. Each analyst starts with zero packets and events. |
+| **Detection Event Scoping** | Events tagged with `user_id`. `/detection/latest` and `/detection/stats` return only the requesting user's events. Admin sees all. |
+| **Notification Dedup** | Dedup key now includes `user_id` — one user's suppression window never silences another user's alerts. |
+| **IPS Authentication** | All `/ips/*` endpoints now require Bearer JWT. Mode and policy changes restricted to admin role. |
+| **Cloud URL Default** | Removed localhost TCP probe. Dashboard always connects to `https://netguard-ai-nd5e.onrender.com` by default. |
+| **Overview Live Terminal** | Overview page polls real-time detection stream every 5s instead of re-rendering stale offline analysis. |
+| **EC2 Packet Capture** | `setcap cap_net_raw,cap_net_admin` grants Python capture rights on EC2 without root — `eth0` now sniffable. |
 
 ---
 
@@ -565,14 +614,14 @@ pytest -q
 
 ## 🛠️ Technologies Used
 
-- **Core Runtime**: Python 3.11 / 3.13, FastAPI, Uvicorn, Streamlit.
+- **Core Runtime**: Python 3.11 / 3.13, FastAPI, Uvicorn, Pydantic, Streamlit.
 - **Deep Learning & ML**: PyTorch 2.x, Scikit-Learn (Random Forest), NumPy, Pandas, Joblib.
-- **Networking & Packet DPI**: Scapy, pure-Python binary PCAP/PCAPNG parser.
-- **Cybersecurity & SOAR**: Windows NetFirewallRule, Linux `iptables`, Ubuntu `UFW`, Suricata IPS, Snort 3.
-- **Autonomous Agentic AI**: Groq API (`openai/gpt-oss-120b`, `llama-3.3-70b-versatile`), Google Gemini 1.5, OpenAI GPT-4o.
-- **Cryptography**: Bcrypt (12 rounds), PyJWT (HMAC-SHA256), Python `hashlib` (SHA-256 / SHA-512).
-- **Visualization**: Three.js WebGL 3D Canvas, Plotly, HTML5/CSS3 glassmorphism.
-- **Documentation & Testing**: ReportLab 5.x (PDF compilation), Pytest (96 automated tests).
+- **Networking & Packet DPI**: Scapy + Npcap (Windows) / libpcap (Linux), pure-Python binary PCAP/PCAPNG parser, standalone `sensor_agent.py`, FastAPI `LiveHTTPTelemetryMonitor` middleware.
+- **Cybersecurity & SOAR**: FastAPI HTTP `403` edge gatekeeper, Windows `New-NetFirewallRule`, Linux `iptables`, Ubuntu `UFW`, Suricata IPS, Snort 3.
+- **Autonomous Agentic AI**: Groq API (`openai/gpt-oss-120b`, `llama-3.3-70b-versatile`), Google Gemini, OpenAI, Ollama, TF-IDF RAG.
+- **Cryptography**: Bcrypt (12 rounds), PyJWT (HMAC-SHA256), `X-API-Key` sensor auth, Python `hashlib` (SHA-256 / SHA-512).
+- **Visualization**: Three.js WebGL 3D Canvas, Plotly, Streamlit `@st.fragment(run_every=2)`, HTML5/CSS3 glassmorphism.
+- **Documentation & Testing**: ReportLab (PDF compilation), Pytest (102 automated tests), Ruff.
 
 ---
 
