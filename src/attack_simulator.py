@@ -589,14 +589,15 @@ class AttackSimulatorEngine:
         # Push to live monitor ring-buffer if available
         if live_monitor is not None:
             try:
-                live_monitor.push_synthetic_flow(
-                    src_ip=attacker,
-                    dst_ip=target_ip,
-                    dst_port=port,
-                    proto=proto,
-                    is_attack=True,
-                    attack_label=profile["name"],
-                )
+                live_monitor.record_external_flow({
+                    "source_ip": attacker,
+                    "destination_ip": target_ip,
+                    "source_port": 0,
+                    "destination_port": port,
+                    "protocol": proto,
+                    "packets": pkt_count,
+                    "features": flow_vector,
+                })
             except Exception:
                 pass
 
@@ -607,14 +608,18 @@ class AttackSimulatorEngine:
 
         if realtime_detector is not None:
             try:
-                detection_result = realtime_detector.evaluate_flow({
-                    "features": flow_vector,
-                    "src_ip": attacker,
-                    "dst_ip": target_ip,
-                    "dst_port": port,
-                    "protocol": proto,
-                })
-                ml_inference_latency_ms = detection_result.get("latency_ms", 0.85)
+                detection_result = realtime_detector.evaluate_flow(
+                    {
+                        "features": flow_vector,
+                        "source_ip": attacker,
+                        "destination_ip": target_ip,
+                        "destination_port": port,
+                        "protocol": proto,
+                        "packets": pkt_count,
+                    },
+                    source="war_room",
+                )
+                ml_inference_latency_ms = detection_result.get("inference_latency_ms", 0.85)
             except Exception:
                 pass
 

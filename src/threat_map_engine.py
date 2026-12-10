@@ -11,6 +11,7 @@ import datetime
 import hashlib
 import math
 import random
+import threading
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -73,6 +74,7 @@ class ThreatMapEngine:
     def __init__(self, soc_location: Optional[Dict[str, Any]] = None, max_history: int = 250):
         self.soc_location = soc_location or DEFAULT_SOC_LOCATION
         self.max_history = max_history
+        self._lock = threading.Lock()
         self._history: List[ThreatEvent] = []
         self._seed_baseline_threats(count=35)
 
@@ -147,9 +149,67 @@ class ThreatMapEngine:
 
     def record_event(self, event: ThreatEvent) -> None:
         """Appends a new event and keeps the ring buffer within max_history."""
-        self._history.append(event)
-        if len(self._history) > self.max_history:
-            self._history.pop(0)
+        with self._lock:
+            self._history.append(event)
+            if len(self._history) > self.max_history:
+                self._history.pop(0)
+
+    def record_detection_event(self, det_event: Dict[str, Any]) -> ThreatEvent:
+        """
+        Converts a real-time detection payload into a ThreatEvent using Geo-IP
+        intelligence and records it onto the 3D Threat Map.
+        """
+        src_ip = str(det_event.get("source_ip") or "192.168.1.100")
+        dst_ip = str(det_event.get("destination_ip") or self.soc_location["ip"])
+        geo = threat_intel_engine.lookup_ip(src_ip, is_flagged_threat=True)
+
+        # If private LAN IP, assign a visible perimeter anchor near SOC or random pool fallback
+        src_lat = float(geo.get("latitude", 37.7749))
+        src_lon = float(geo.get("longitude", -122.4194))
+        src_country = str(geo.get("country", "Internal Network"))
+        src_code = str(geo.get("country_code", "LAN"))
+        src_city = str(geo.get("city", "Private Subnet"))
+
+        sev_raw = str(det_event.get("severity", "HIGH")).capitalize()
+        if sev_raw not in ("Critical", "High", "Medium", "Low"):
+            sev_raw = "High"
+
+        attack_family = str(det_event.get("attack_family") or "ANOMALY")
+        mitre = det_event.get("mitre") or {}
+        mitre_str = f"{mitre.get('tactic', 'Impact')} / {mitre.get('technique_id', 'T1498')}".strip()
+
+        bps = float(det_event.get("flow_bytes_per_sec", 0.0))
+        bw_mbps = round(max(0.5, (bps * 8.0) / 1_000_000.0), 2)
+        pkts = int(det_event.get("total_packets", 1))
+        ips_action = det_event.get("ips_action") or {}
+        status = "BLOCKED" if ips_action.get("blocked") else ("INTERCEPTED" if sev_raw in ("Critical", "High") else "ANALYZING")
+
+        now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S")
+        ev_id = str(det_event.get("event_id") or f"LIVE-{hashlib.md5(f'{src_ip}-{now_str}'.encode()).hexdigest()[:6].upper()}")
+
+        event = ThreatEvent(
+            event_id=ev_id,
+            timestamp=now_str,
+            src_ip=src_ip,
+            src_country=src_country,
+            src_country_code=src_code,
+            src_city=src_city,
+            src_lat=src_lat,
+            src_lon=src_lon,
+            dst_ip=dst_ip,
+            dst_city=self.soc_location["city"],
+            dst_lat=self.soc_location["lat"],
+            dst_lon=self.soc_location["lon"],
+            attack_type=f"[LIVE] {attack_family}",
+            severity=sev_raw,
+            protocol=str(det_event.get("protocol", "TCP")),
+            bandwidth_mbps=bw_mbps,
+            packet_rate_kpps=round(pkts / 1000.0, 3),
+            mitre_tactic=mitre_str,
+            status=status,
+        )
+        self.record_event(event)
+        return event
 
     def pulse_attack(self, count: int = 1) -> List[ThreatEvent]:
         """Triggers a live pulse of simulated cyber attacks."""

@@ -2339,15 +2339,19 @@ def render_single_column_chart(df, column, height=360):
         with col1:
             if unique_cnt > top_n:
                 st.caption(f"Showing top {top_n} of {unique_cnt:,} unique categories.")
-            fig = px.bar(
-                x=top_counts.values, y=top_counts.index, orientation="h",
-                labels={"x": "Count", "y": column},
-            )
-            fig.update_traces(marker_color=viz["secondary"])
-            theme = chart_theme(height=height)
-            theme["yaxis"] = dict(autorange="reversed", gridcolor=get_theme()["grid"], zeroline=False)
-            fig.update_layout(**theme)
-            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+            if top_counts.empty:
+                st.info("No category values to chart.")
+            else:
+                top_counts_df = pd.DataFrame({str(column): top_counts.index.astype(str), "Count": top_counts.values})
+                fig = px.bar(
+                    top_counts_df,
+                    x="Count", y=str(column), orientation="h",
+                )
+                fig.update_traces(marker_color=viz["secondary"])
+                theme = chart_theme(height=height)
+                theme["yaxis"] = dict(autorange="reversed", gridcolor=get_theme()["grid"], zeroline=False)
+                fig.update_layout(**theme)
+                st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
         with col2:
             st.markdown("**Category Breakdown**")
@@ -2828,14 +2832,17 @@ def render_overview():
             if counts.empty:
                 st.info("No attack categories present in this analysis.")
             else:
-                fig2 = px.bar(x=counts.values, y=counts.index, orientation="h", labels={"x": "Flows", "y": ""})
+                ov_cat_df = pd.DataFrame({"Category": counts.index.astype(str), "Flows": counts.values})
+                fig2 = px.bar(ov_cat_df, x="Flows", y="Category", orientation="h")
                 fig2.update_layout(**chart_theme(height=340), showlegend=False)
                 fig2.update_traces(marker_color=VIZ["attack"])
                 st.plotly_chart(fig2, use_container_width=True, config={"displayModeBar": False})
         else:
+            ov_bin_df = pd.DataFrame({"Category": ["Normal", "Anomaly"], "Flows": [normal or 0, attack or 0]})
             fig2b = px.bar(
-                x=["Normal", "Anomaly"], y=[normal or 0, attack or 0],
-                color=["Normal", "Anomaly"], color_discrete_map={"Normal": VIZ["normal"], "Anomaly": VIZ["attack"]},
+                ov_bin_df,
+                x="Category", y="Flows",
+                color="Category", color_discrete_map={"Normal": VIZ["normal"], "Anomaly": VIZ["attack"]},
             )
             fig2b.update_layout(**chart_theme(height=340), showlegend=False)
             st.plotly_chart(fig2b, use_container_width=True, config={"displayModeBar": False})
@@ -3662,10 +3669,14 @@ def render_traffic_analytics():
             proto_col = next((c for c in df.columns if str(c).lower() in ("protocol", "protocol_type", "proto")), None)
             if proto_col:
                 counts = df[proto_col].astype(str).value_counts().head(12)
-                fig = px.bar(x=counts.index, y=counts.values, labels={"x": "Protocol", "y": "Flows"})
-                fig.update_traces(marker_color=VIZ["primary"])
-                fig.update_layout(**chart_theme(height=340))
-                st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+                if counts.empty:
+                    st.info("No protocol values available in this dataset.")
+                else:
+                    proto_df = pd.DataFrame({"Protocol": counts.index.astype(str), "Flows": counts.values})
+                    fig = px.bar(proto_df, x="Protocol", y="Flows")
+                    fig.update_traces(marker_color=VIZ["primary"])
+                    fig.update_layout(**chart_theme(height=340))
+                    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
             else:
                 st.info("No protocol column detected in this dataset.")
 
@@ -3677,10 +3688,14 @@ def render_traffic_analytics():
                        or next((c for c in df.columns if "port" in str(c).lower()), None)
             if port_col:
                 counts = df[port_col].astype(str).value_counts().head(12)
-                fig2 = px.bar(x=counts.index, y=counts.values, labels={"x": "Port", "y": "Flows"})
-                fig2.update_traces(marker_color=VIZ["secondary"])
-                fig2.update_layout(**chart_theme(height=340))
-                st.plotly_chart(fig2, use_container_width=True, config={"displayModeBar": False})
+                if counts.empty:
+                    st.info("No port values available in this dataset.")
+                else:
+                    port_df = pd.DataFrame({"Port": counts.index.astype(str), "Flows": counts.values})
+                    fig2 = px.bar(port_df, x="Port", y="Flows")
+                    fig2.update_traces(marker_color=VIZ["secondary"])
+                    fig2.update_layout(**chart_theme(height=340))
+                    st.plotly_chart(fig2, use_container_width=True, config={"displayModeBar": False})
             else:
                 st.info("No port column detected in this dataset.")
 
@@ -4416,29 +4431,43 @@ def _render_threat_alerts_workstation():
         cat_col = detect_category_column(df)
         if cat_col:
             attack_only = df[df["Severity"] != "None"]
-            cat_counts = attack_only[cat_col].value_counts()
-            fig = px.pie(names=cat_counts.index, values=cat_counts.values, hole=0.5)
-            fig.update_layout(**chart_theme(height=340))
-            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+            cat_counts = attack_only[cat_col].value_counts() if not attack_only.empty else pd.Series(dtype=int)
+            if cat_counts.empty:
+                st.info("No security threats detected — all analyzed flows are Benign.")
+            else:
+                cat_chart_df = pd.DataFrame({"Category": cat_counts.index.astype(str), "Flows": cat_counts.values})
+                fig = px.pie(cat_chart_df, names="Category", values="Flows", hole=0.5)
+                fig.update_layout(**chart_theme(height=340))
+                st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
         else:
             sev_counts = df[df["Severity"] != "None"]["Severity"].value_counts().reindex(SEVERITY_ORDER).dropna()
-            fig = px.bar(
-                x=sev_counts.index, y=sev_counts.values,
-                color=sev_counts.index, color_discrete_map=severity_color_map(),
-            )
-            fig.update_layout(**chart_theme(height=340), showlegend=False)
-            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+            if sev_counts.empty:
+                st.info("No security threats detected — all analyzed flows are Benign.")
+            else:
+                sev_chart_df = pd.DataFrame({"Severity": sev_counts.index.astype(str), "Flows": sev_counts.values})
+                fig = px.bar(
+                    sev_chart_df,
+                    x="Severity", y="Flows",
+                    color="Severity", color_discrete_map=severity_color_map(),
+                )
+                fig.update_layout(**chart_theme(height=340), showlegend=False)
+                st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
     with col2:
         section_header("Severity Breakdown")
         sev_counts_full = df["Severity"].value_counts().reindex(["None"] + SEVERITY_ORDER).dropna()
-        fig3 = px.bar(
-            x=sev_counts_full.values, y=sev_counts_full.index, orientation="h",
-            color=sev_counts_full.index,
-            color_discrete_map={**severity_color_map(), "None": get_theme()["border_soft"]},
-        )
-        fig3.update_layout(**chart_theme(height=340), showlegend=False)
-        st.plotly_chart(fig3, use_container_width=True, config={"displayModeBar": False})
+        if sev_counts_full.empty:
+            st.info("No severity breakdown available.")
+        else:
+            sev_full_df = pd.DataFrame({"Severity": sev_counts_full.index.astype(str), "Flows": sev_counts_full.values})
+            fig3 = px.bar(
+                sev_full_df,
+                x="Flows", y="Severity", orientation="h",
+                color="Severity",
+                color_discrete_map={**severity_color_map(), "None": get_theme()["border_soft"]},
+            )
+            fig3.update_layout(**chart_theme(height=340), showlegend=False)
+            st.plotly_chart(fig3, use_container_width=True, config={"displayModeBar": False})
 
     st.write("")
     section_header("🔎 Alert Investigation Workstation",
@@ -8159,10 +8188,14 @@ def render_ml_insights():
             attack_flag = detect_attack_flag(df)
             if attack_flag is not None:
                 dist = attack_flag.value_counts().rename({True: "Anomaly", False: "Normal"})
-                fig = px.pie(names=dist.index, values=dist.values, hole=0.5,
-                             color=dist.index, color_discrete_map={"Normal": VIZ["normal"], "Anomaly": VIZ["attack"]})
-                fig.update_layout(**chart_theme(height=320))
-                st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+                if dist.empty:
+                    st.info("No prediction distribution available.")
+                else:
+                    dist_pie_df = pd.DataFrame({"Class": dist.index.astype(str), "Count": dist.values})
+                    fig = px.pie(dist_pie_df, names="Class", values="Count", hole=0.5,
+                                 color="Class", color_discrete_map={"Normal": VIZ["normal"], "Anomaly": VIZ["attack"]})
+                    fig.update_layout(**chart_theme(height=320))
+                    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
         with col2:
             score_col = detect_score_column(df)
             if score_col:
@@ -8342,11 +8375,18 @@ def render_dataset_analysis():
                 st.dataframe(dist.rename("Count").reset_index().rename(columns={"index": label_col}),
                              use_container_width=True, hide_index=True)
             with col2:
-                fig = px.bar(x=dist.index, y=dist.values, labels={"x": label_col, "y": "Count"},
-                             color=[("ATTACK" if v in ("attack", "anomaly", "Attack") else "count") for v in dist.index])
-                fig.update_traces(marker_color=VIZ["primary"])
-                fig.update_layout(**chart_theme(height=320), showlegend=False)
-                st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+                if dist.empty:
+                    st.info("No class distribution values available.")
+                else:
+                    dist_df = pd.DataFrame({
+                        label_col: dist.index.astype(str),
+                        "Count": dist.values,
+                        "Kind": [("ATTACK" if str(v).lower() in ("attack", "anomaly") else "count") for v in dist.index],
+                    })
+                    fig = px.bar(dist_df, x=label_col, y="Count", color="Kind")
+                    fig.update_traces(marker_color=VIZ["primary"])
+                    fig.update_layout(**chart_theme(height=320), showlegend=False)
+                    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
             if len(dist) > 1:
                 imbalance_ratio = dist.max() / max(1, dist.min())
