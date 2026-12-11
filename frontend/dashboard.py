@@ -2339,9 +2339,10 @@ def render_single_column_chart(df, column, height=360):
         with col1:
             if unique_cnt > top_n:
                 st.caption(f"Showing top {top_n} of {unique_cnt:,} unique categories.")
+            top_counts_df = top_counts.reset_index()
+            top_counts_df.columns = [column, "Count"]
             fig = px.bar(
-                x=top_counts.values, y=top_counts.index, orientation="h",
-                labels={"x": "Count", "y": column},
+                top_counts_df, x="Count", y=column, orientation="h",
             )
             fig.update_traces(marker_color=viz["secondary"])
             theme = chart_theme(height=height)
