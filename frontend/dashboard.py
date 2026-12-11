@@ -4422,7 +4422,8 @@ def _render_threat_alerts_workstation():
         if cat_col:
             attack_only = df[df["Severity"] != "None"]
             cat_counts = attack_only[cat_col].value_counts()
-            fig = px.pie(names=cat_counts.index, values=cat_counts.values, hole=0.5)
+            cat_counts_df = cat_counts.reset_index(); cat_counts_df.columns = ["Category", "Count"]
+            fig = px.pie(cat_counts_df, names="Category", values="Count", hole=0.5)
             fig.update_layout(**chart_theme(height=340))
             st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
         else:
@@ -8168,8 +8169,9 @@ def render_ml_insights():
             attack_flag = detect_attack_flag(df)
             if attack_flag is not None:
                 dist = attack_flag.value_counts().rename({True: "Anomaly", False: "Normal"})
-                fig = px.pie(names=dist.index, values=dist.values, hole=0.5,
-                             color=dist.index, color_discrete_map={"Normal": VIZ["normal"], "Anomaly": VIZ["attack"]})
+                dist_pie_df = dist.reset_index(); dist_pie_df.columns = ["Category", "Count"]
+                fig = px.pie(dist_pie_df, names="Category", values="Count", hole=0.5,
+                             color="Category", color_discrete_map={"Normal": VIZ["normal"], "Anomaly": VIZ["attack"]})
                 fig.update_layout(**chart_theme(height=320))
                 st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
         with col2:
