@@ -3079,6 +3079,8 @@ def render_live_network_sensor_panel():
                             api_client.detection_start(interface=auth_if, base_url=base_url)
                         else:
                             live_monitor.start_monitoring(auth_if)
+                        # Record baseline so packet count always starts from 0 this session
+                        st.session_state["packets_baseline"] = curr_status.get("packets_captured", 0)
                         st.toast(f"Sniffing started on {auth_if}")
                         st.rerun()
                     except Exception as e:
@@ -3089,6 +3091,7 @@ def render_live_network_sensor_panel():
                     api_client.detection_stop(base_url=base_url)
                 else:
                     live_monitor.stop_monitoring()
+                st.session_state["packets_baseline"] = 0
                 st.toast("Sniffing stopped.")
                 st.rerun()
 
@@ -3148,7 +3151,9 @@ def render_live_network_sensor_panel():
     st.write("")
     sm1, sm2, sm3, sm4 = st.columns(4)
     with sm1:
-        metric_card("📦", "Packets Captured", f"{curr_status.get('packets_captured', 0):,}")
+        _baseline = st.session_state.get("packets_baseline", 0)
+        _packets = max(0, curr_status.get("packets_captured", 0) - _baseline)
+        metric_card("📦", "Packets Captured", f"{_packets:,}")
     with sm2:
         metric_card("🔄", "Active 5-Tuple Flows", f"{curr_status.get('active_flows', 0):,}")
     with sm3:
