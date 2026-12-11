@@ -4378,7 +4378,14 @@ def _render_realtime_detection_stream():
             ips_str = "🔒 BLOCKED" if ips_act.get("blocked") else ("—" if not ev.get("is_attack") else "Monitored")
 
             ts_raw = str(ev.get("timestamp", ""))
-            ts_short = ts_raw[11:19] if len(ts_raw) >= 19 else ts_raw
+            try:
+                from datetime import timezone as _tz
+                import datetime as _dt
+                ts_utc = _dt.datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+                ts_local = ts_utc.astimezone()
+                ts_short = ts_local.strftime("%H:%M:%S")
+            except Exception:
+                ts_short = ts_raw[11:19] if len(ts_raw) >= 19 else ts_raw
 
             feed_table.append({
                 "Time": ts_short,

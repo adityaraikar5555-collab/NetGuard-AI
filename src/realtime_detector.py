@@ -286,7 +286,7 @@ class RealTimeDetector:
             "type": "flow_detection",
             "source": source,
             "event_id": f"det_{int(time.time() * 1000)}_{np.random.randint(100, 999)}",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat() + "Z",
             "source_ip": src_ip,
             "destination_ip": dst_ip,
             "source_port": src_port,
