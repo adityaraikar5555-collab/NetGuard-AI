@@ -4137,16 +4137,36 @@ def render_threat_detection():
     ])
 
     with tab_stream:
-        _render_realtime_detection_stream()
+        try:
+            _render_realtime_detection_stream()
+        except Exception as _e:
+            import traceback
+            st.error(f"Stream tab error: {_e}")
+            st.code(traceback.format_exc())
 
     with tab_matrix:
-        render_mitre_matrix(is_embedded=True)
+        try:
+            render_mitre_matrix(is_embedded=True)
+        except Exception as _e:
+            import traceback
+            st.error(f"MITRE tab error: {_e}")
+            st.code(traceback.format_exc())
 
     with tab_alerts:
-        _render_threat_alerts_workstation()
+        try:
+            _render_threat_alerts_workstation()
+        except Exception as _e:
+            import traceback
+            st.error(f"Alerts tab error: {_e}")
+            st.code(traceback.format_exc())
 
     with tab_forensics:
-        render_forensic_case_export(is_embedded=True)
+        try:
+            render_forensic_case_export(is_embedded=True)
+        except Exception as _e:
+            import traceback
+            st.error(f"Forensics tab error: {_e}")
+            st.code(traceback.format_exc())
 
 
 def _replay_sample_pcap_action(base_url: str) -> Optional[dict]:
