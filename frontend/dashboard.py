@@ -4368,6 +4368,9 @@ def _render_realtime_detection_stream():
 
         feed_table = []
         for ev in events:
+            # Skip loopback internal traffic
+            if ev.get("skipped") or ev.get("skip_reason") == "loopback_traffic":
+                continue
             sev = ev.get("severity", "LOW")
             risk = ev.get("risk_score", 0)
             mitre = ev.get("mitre", {})

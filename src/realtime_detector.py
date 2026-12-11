@@ -149,6 +149,32 @@ class RealTimeDetector:
         if not features_dict:
             features_dict = {k: v for k, v in flow_dict.items() if isinstance(v, (int, float))}
 
+        # Skip loopback traffic — 127.x.x.x flows are internal API/Streamlit
+        # polling and will always produce false positives from the autoencoder.
+        src_ip = flow_dict.get("source_ip") or flow_dict.get("src_ip") or ""
+        dst_ip = flow_dict.get("destination_ip") or flow_dict.get("dst_ip") or ""
+        if str(src_ip).startswith("127.") and str(dst_ip).startswith("127."):
+            return {
+                "type": "flow_detection",
+                "source": source,
+                "event_id": f"skip_{int(time.time() * 1000)}",
+                "timestamp": datetime.now(timezone.utc).isoformat() + "Z",
+                "source_ip": src_ip,
+                "destination_ip": dst_ip,
+                "source_port": int(flow_dict.get("source_port") or 0),
+                "destination_port": int(flow_dict.get("destination_port") or 0),
+                "protocol": flow_dict.get("protocol", "TCP"),
+                "prediction": "BENIGN",
+                "attack_family": "LOOPBACK",
+                "is_attack": False,
+                "confidence": 1.0,
+                "attack_probability": 0.0,
+                "risk_score": 0,
+                "severity": "SAFE",
+                "skipped": True,
+                "skip_reason": "loopback_traffic",
+            }
+
         # Construct single-row DataFrame for NetworkPredictionEngine
         df = pd.DataFrame([features_dict])
 
