@@ -4385,10 +4385,8 @@ def _render_realtime_detection_stream():
                 import datetime as _dt
                 from datetime import timezone as _tz, timedelta as _td
                 ts_utc = _dt.datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
-                _offset = st.session_state.get("utc_offset_hours", 5.5)
-                _h, _m = int(_offset), int((_offset % 1) * 60)
-                LOCAL_TZ = _tz(offset=_td(hours=_h, minutes=_m))
-                ts_local = ts_utc.astimezone(LOCAL_TZ)
+                IST = _tz(offset=_td(hours=5, minutes=30))
+                ts_local = ts_utc.astimezone(IST)
                 ts_short = ts_local.strftime("%H:%M:%S")
             except Exception:
                 ts_short = ts_raw[11:19] if len(ts_raw) >= 19 else ts_raw
