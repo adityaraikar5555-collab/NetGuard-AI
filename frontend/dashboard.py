@@ -4402,6 +4402,15 @@ def _render_realtime_detection_stream():
     if auto_poll and hasattr(st, "fragment"):
         @st.fragment(run_every=2)
         def _live_stream_fragment():
+            # Re-ensure pipeline is still running on the server whenever the
+            # fragment re-executes (covers tab-switch resume).
+            if using_server and api_client is not None:
+                try:
+                    current_stats, _, _ = _fetch_realtime_snapshot(base_url, limit=1)
+                    if not current_stats.get("is_active", False) and auth_if:
+                        api_client.detection_start(interface=auth_if, base_url=base_url)
+                except Exception:
+                    pass
             _render_live_stream_body()
         _live_stream_fragment()
     else:
