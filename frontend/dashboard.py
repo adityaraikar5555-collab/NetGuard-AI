@@ -530,7 +530,7 @@ def init_state():
         "viz_preset": "Default SOC",
         "viz_custom": dict(VIZ_PRESETS["Default SOC"]),
         "utc_offset_hours": 5.5,  # Default IST (UTC+5:30) — change in Settings
-        "explorer_column_overrides": {},
+        "custom_badge_colors": False,
         "fx_3d_bg": True,
         "fx_particles": True,
         "fx_animations": True,
