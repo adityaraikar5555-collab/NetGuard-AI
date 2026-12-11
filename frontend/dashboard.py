@@ -529,7 +529,7 @@ def init_state():
         "nav_page": "Overview",
         "viz_preset": "Default SOC",
         "viz_custom": dict(VIZ_PRESETS["Default SOC"]),
-        "custom_badge_colors": False,
+        "utc_offset_hours": 5.5,  # Default IST (UTC+5:30) — change in Settings
         "explorer_column_overrides": {},
         "fx_3d_bg": True,
         "fx_particles": True,
@@ -4379,10 +4379,13 @@ def _render_realtime_detection_stream():
 
             ts_raw = str(ev.get("timestamp", ""))
             try:
-                from datetime import timezone as _tz
                 import datetime as _dt
+                from datetime import timezone as _tz, timedelta as _td
                 ts_utc = _dt.datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
-                ts_local = ts_utc.astimezone()
+                _offset = st.session_state.get("utc_offset_hours", 5.5)
+                _h, _m = int(_offset), int((_offset % 1) * 60)
+                LOCAL_TZ = _tz(offset=_td(hours=_h, minutes=_m))
+                ts_local = ts_utc.astimezone(LOCAL_TZ)
                 ts_short = ts_local.strftime("%H:%M:%S")
             except Exception:
                 ts_short = ts_raw[11:19] if len(ts_raw) >= 19 else ts_raw
@@ -10365,6 +10368,33 @@ def render_settings():
                                     key="settings_refresh_pref")
             settings["refresh_preference"] = refresh_pref
             st.caption("Notifies how the console treats page refreshes during an active session.")
+
+            st.write("")
+            tz_options = {
+                "UTC+5:30 — IST (India)": 5.5,
+                "UTC+0:00 — UTC / GMT": 0.0,
+                "UTC+1:00 — CET (Central Europe)": 1.0,
+                "UTC+2:00 — EET (Eastern Europe)": 2.0,
+                "UTC+3:00 — MSK (Moscow)": 3.0,
+                "UTC+4:00 — GST (Gulf)": 4.0,
+                "UTC+5:00 — PKT (Pakistan)": 5.0,
+                "UTC+6:00 — BST (Bangladesh)": 6.0,
+                "UTC+7:00 — ICT (Bangkok)": 7.0,
+                "UTC+8:00 — CST (China/SGT)": 8.0,
+                "UTC+9:00 — JST (Japan/Korea)": 9.0,
+                "UTC+10:00 — AEST (Sydney)": 10.0,
+                "UTC-5:00 — EST (New York)": -5.0,
+                "UTC-6:00 — CST (Chicago)": -6.0,
+                "UTC-7:00 — MST (Denver)": -7.0,
+                "UTC-8:00 — PST (Los Angeles)": -8.0,
+            }
+            current_offset = st.session_state.get("utc_offset_hours", 5.5)
+            current_label = next((k for k, v in tz_options.items() if v == current_offset), "UTC+5:30 — IST (India)")
+            selected_tz = st.selectbox("Display Timezone", list(tz_options.keys()),
+                                       index=list(tz_options.keys()).index(current_label),
+                                       key="settings_tz_select")
+            st.session_state["utc_offset_hours"] = tz_options[selected_tz]
+            st.caption("Converts all UTC timestamps in the live detection stream to your local time.")
 
         if high_contrast or reduced_motion:
             style_notes = []
