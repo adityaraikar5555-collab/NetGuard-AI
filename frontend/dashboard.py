@@ -10584,10 +10584,12 @@ render_command_palette()
 try:
     PAGES[page]()
 except Exception as exc:
+    import traceback
     st.markdown(
         f'<div class="danger-banner result-banner">⚠️ Something went wrong rendering this page: {exc}</div>',
         unsafe_allow_html=True,
     )
+    st.code(traceback.format_exc(), language="python")
     st.caption("The rest of the dashboard remains usable — try another page from the sidebar.")
 
 # ============================================================================
